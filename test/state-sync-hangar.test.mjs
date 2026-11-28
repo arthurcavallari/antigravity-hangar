@@ -444,4 +444,32 @@ describe('Hangar launch.mjs, AGY shell contrast engine, StateSync routes, and Fi
     assert.equal(window.Hangar.isHostHidden(), false);
     assert.equal(deckVisibilityCalls.at(-1), false);
   });
+
+  it('defines @container hangar-store and @container hangar-card responsive layout rules across all Extensions sub-tabs', () => {
+    const stylesCss = readFileSync(join(ROOT, 'ui', 'styles.css'), 'utf8');
+    const compCss = readFileSync(join(ROOT, 'ui', 'components.css'), 'utf8');
+
+    assert.match(
+      stylesCss,
+      /\.store-view\s*\{[\s\S]*?container-name:\s*hangar-store;[\s\S]*?container-type:\s*inline-size;/,
+    );
+    assert.match(
+      compCss,
+      /\.store-shell\s*\{[\s\S]*?max-width:\s*1140px;[\s\S]*?margin-inline:\s*auto;/,
+    );
+    assert.match(
+      compCss,
+      /\.store-shell\s+\.agy-card\s*\{[\s\S]*?container-name:\s*hangar-card;[\s\S]*?container-type:\s*inline-size;/,
+    );
+    for (const bp of ['580px', '640px', '720px', '780px']) {
+      assert.match(compCss, new RegExp(`@container\\s+hangar-store\\s*\\(min-width:\\s*${bp}\\)`));
+    }
+    for (const bp of ['370px', '420px', '430px']) {
+      assert.match(compCss, new RegExp(`@container\\s+hangar-card\\s*\\(min-width:\\s*${bp}\\)`));
+    }
+    assert.match(
+      compCss,
+      /\.catalog-grid:has\(\.agy-card\.is-scope-open\)\s*\{[\s\S]*?align-items:\s*start;/,
+    );
+  });
 });
