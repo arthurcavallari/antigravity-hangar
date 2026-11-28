@@ -93,7 +93,9 @@
       if (typeof UrlCtor === 'function') {
         host = new UrlCtor(href).hostname.toLowerCase();
       } else {
-        const m = href.match(/^https:\/\/(?:[^@/?#]*@)?(\[[^\]]+\]|[^:/?#]+)(?::\d+)?(?:[/?#]|$)/i);
+        const m = href
+          .replace(/\\/g, '/')
+          .match(/^https:\/\/(?:[^@/?#]*@)?(\[[^\]]+\]|[^:/?#]+)(?::\d+)?(?:[/?#]|$)/i);
         if (!m || !m[1]) return null;
         host = m[1].toLowerCase();
       }

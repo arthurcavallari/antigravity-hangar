@@ -171,6 +171,9 @@ describe('Hangar Extensions tab and Settings pane', () => {
     const cmGlobalBtn = cmCard.querySelector('[data-role="global-btn"]');
     assert.equal(cmGlobalBtn.querySelector('.label-narrow')?.textContent, 'Global');
     assert.equal(cmGlobalBtn.querySelector('.label-wide')?.textContent, 'All Workspaces');
+    const cmFixBtn = cmCard.querySelector('[data-role="fix-agent-btn"]');
+    assert.equal(cmFixBtn.querySelector('.label-narrow')?.textContent, 'Fix');
+    assert.equal(cmFixBtn.querySelector('.label-wide')?.textContent, 'Fix with Agent');
     const cmGlobsToggle = cmCard.querySelector('[data-role="globs-toggle"]');
     assert.equal(cmGlobsToggle.querySelector('.label-narrow')?.textContent, 'Globs');
     assert.equal(cmGlobsToggle.querySelector('.label-wide')?.textContent, 'Auto-open globs');

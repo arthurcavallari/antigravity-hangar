@@ -471,5 +471,21 @@ describe('Hangar launch.mjs, AGY shell contrast engine, StateSync routes, and Fi
       compCss,
       /\.catalog-grid:has\(\.agy-card\.is-scope-open\)\s*\{[\s\S]*?align-items:\s*start;/,
     );
+    assert.match(
+      compCss,
+      /\.ws-scope-chev\s*\{[\s\S]*?width:\s*16px;[\s\S]*?height:\s*16px;/,
+    );
+    assert.match(
+      compCss,
+      /\.manager-card-top\s*\{[\s\S]*?flex-wrap:\s*wrap;/,
+    );
+    assert.match(
+      compCss,
+      /\.manager-card-heading\s*\{[\s\S]*?flex:\s*1 1 110px;/,
+    );
+    assert.match(
+      compCss,
+      /\.manager-card-meta-line > span\s*\{[\s\S]*?flex:\s*1 1 0%;[\s\S]*?min-width:\s*0;/,
+    );
   });
 });

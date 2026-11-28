@@ -137,7 +137,7 @@
         </div>
         <div class="agy-card-actions">
           <button type="button" data-role="fix-agent-btn" class="agy-btn agy-btn-xs agy-btn-outline has-icon hidden" title="Send sidecar error diagnostics to the agent">
-            ${ns.iconSvg('bolt', 16)}<span>Fix with Agent</span>
+            ${ns.iconSvg('bolt', 16)}<span class="label-narrow">Fix</span><span class="label-wide">Fix with Agent</span>
           </button>
           <button type="button" data-role="update-btn" class="agy-btn agy-btn-xs agy-btn-primary has-icon hidden" title="Update sidecar">
             ${ns.iconSvg('download', 16)}<span>Update</span>
@@ -295,11 +295,14 @@
         const res = await (ns.notifyAgent?.(msg, convId, `Sidecar Error: ${curSc.sidecarId}`, extra) ||
           window.AgyShell?.notifyAgent?.(msg, convId, `Sidecar Error: ${curSc.sidecarId}`, extra));
         if (res?.ok === false) throw new Error(res.error || 'Could not send message to agent');
-        const span = fixAgentBtn.querySelector('span');
-        if (span) {
-          span.textContent = 'Sent to Agent';
+        const narrowSpan = fixAgentBtn.querySelector('.label-narrow');
+        const wideSpan = fixAgentBtn.querySelector('.label-wide');
+        if (narrowSpan) narrowSpan.textContent = 'Sent';
+        if (wideSpan) wideSpan.textContent = 'Sent to Agent';
+        if (narrowSpan || wideSpan) {
           setTimeout(() => {
-            span.textContent = 'Fix with Agent';
+            if (narrowSpan) narrowSpan.textContent = 'Fix';
+            if (wideSpan) wideSpan.textContent = 'Fix with Agent';
           }, 2000);
         }
       });

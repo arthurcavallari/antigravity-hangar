@@ -31,6 +31,9 @@
 .store-header-top {
   grid-area: top;
   min-width: 0;
+}
+
+.store-header-top.store-title {
   flex-wrap: nowrap;
 }
 
@@ -330,6 +333,8 @@
 .manager-card-title-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  row-gap: 4px;
   gap: 8px;
   min-width: 0;
 }
@@ -338,6 +343,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 6px;
   gap: 8px;
   margin-bottom: 0;
   min-width: 0;
@@ -348,11 +355,17 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 110px;
 }
 
 .store-shell .agy-card-actions {
   gap: 4px;
+  margin-left: auto;
+}
+
+.store-shell .agy-card-actions .agy-btn-xs.has-icon {
+  padding-left: 5px;
+  padding-right: 7px;
 }
 
 .manager-card-subrow {
@@ -389,8 +402,8 @@
 
 .manager-card-meta-line {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  align-items: flex-start;
+  flex-wrap: nowrap;
   gap: 5px;
   margin-top: 4px;
   margin-bottom: 6px;
@@ -405,6 +418,13 @@
 .manager-card-meta-line > svg {
   color: var(--hub-primary);
   flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.manager-card-meta-line > span {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .plugin-card-badges {
@@ -493,6 +513,8 @@
 .discover-footer-right {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 8px;
   margin-left: auto;
   font-size: var(--text-xs, 0.6875rem);
@@ -592,8 +614,8 @@
 }
 
 .ws-scope-chev {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   color: var(--hub-muted);
   flex-shrink: 0;
   transform: rotate(-90deg);
@@ -767,6 +789,7 @@
 
 .ws-input {
   flex: 1;
+  min-width: 0;
   width: 100%;
   height: 28px;
   padding: 4px 12px;
@@ -822,6 +845,7 @@
 }
 
 .sideload-form .ws-input {
+  flex: 0 0 auto;
   height: 32px;
   border-radius: var(--radius-lg, 0.5rem);
 }
@@ -866,6 +890,10 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
+}
+
+.settings-row.settings-row-inline > .manager-card-title-group {
+  flex: 1 1 180px;
 }
 
 .settings-subrow {
@@ -1018,6 +1046,10 @@
   .sideload-form {
     flex-direction: row;
     align-items: center;
+  }
+
+  .sideload-form .ws-input {
+    flex: 1 1 0%;
   }
 
   .sideload-actions {
