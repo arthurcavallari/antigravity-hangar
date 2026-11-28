@@ -18,7 +18,7 @@
   const quoteDirUri = params.quoteDirUri || '';
   const uiToken = params.uiToken || '';
   const safeTheme = params.safeTheme === 'light' ? 'light' : 'dark';
-  const themeQuery = 'hostTheme=' + safeTheme + '&defaultThemeMode=' + safeTheme;
+  const themeQuery = params.themeQuery || ('hostTheme=' + safeTheme + '&defaultThemeMode=' + safeTheme + '&useWebSocket=false');
   const CHAT_MENDEL_FLAGS = [
     'enable-aux-pane-redesign',
     'enable-split-view',
@@ -89,7 +89,9 @@
       let nextUrl = String(scriptURL || '');
       try {
         const u = new URL(nextUrl, window.location.origin);
-        if (u.origin === window.location.origin && !u.searchParams.has('token')) {
+        const winOrigin = String(window.location.origin || '');
+        const customOrigin = u.origin === 'null' ? (u.protocol + '//' + u.host) : u.origin;
+        if (u.protocol !== 'blob:' && u.protocol !== 'data:' && customOrigin === winOrigin && !u.searchParams.has('token')) {
           u.searchParams.set('token', uiToken);
           nextUrl = u.pathname + u.search + u.hash;
         }
@@ -97,6 +99,111 @@
       return new OrigWorker(nextUrl, options);
     };
     window.Worker.prototype = OrigWorker.prototype;
+  }
+
+  if (typeof window.WebSocket === 'function') {
+    const OrigWebSocket = window.WebSocket;
+    const makeClosedWebSocketStub = (rawUrl) => {
+      const listeners = { open: [], message: [], error: [], close: [] };
+      let closed = false;
+      const stub = {
+        url: String(rawUrl || ''),
+        readyState: 0,
+        bufferedAmount: 0,
+        extensions: '',
+        protocol: '',
+        binaryType: 'blob',
+        CONNECTING: 0,
+        OPEN: 1,
+        CLOSING: 2,
+        CLOSED: 3,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        addEventListener(type, fn) {
+          if (listeners[type] && typeof fn === 'function') {
+            listeners[type].push(fn);
+          }
+        },
+        removeEventListener(type, fn) {
+          const arr = listeners[type];
+          if (!arr) return;
+          const idx = arr.indexOf(fn);
+          if (idx >= 0) {
+            arr.splice(idx, 1);
+          }
+        },
+        dispatchEvent(ev) {
+          const type = String(ev?.type || '');
+          const handler = stub['on' + type];
+          if (typeof handler === 'function') {
+            handler.call(stub, ev);
+          }
+          for (const fn of [...(listeners[type] || [])]) {
+            fn.call(stub, ev);
+          }
+          return true;
+        },
+        send() {},
+        close() {
+          closed = true;
+          stub.readyState = 3;
+        },
+      };
+      setTimeout(() => {
+        if (closed) return;
+        closed = true;
+        stub.readyState = 3;
+        const errEv = { type: 'error', target: stub, currentTarget: stub };
+        if (typeof stub.onerror === 'function') {
+          try {
+            stub.onerror.call(stub, errEv);
+          } catch {}
+        }
+        for (const fn of [...listeners.error]) {
+          try {
+            fn.call(stub, errEv);
+          } catch {}
+        }
+        const closeEv = {
+          type: 'close',
+          code: 1006,
+          reason: '',
+          wasClean: false,
+          target: stub,
+          currentTarget: stub,
+        };
+        if (typeof stub.onclose === 'function') {
+          try {
+            stub.onclose.call(stub, closeEv);
+          } catch {}
+        }
+        for (const fn of [...listeners.close]) {
+          try {
+            fn.call(stub, closeEv);
+          } catch {}
+        }
+      }, 0);
+      return stub;
+    };
+    const PatchedWebSocket = function WebSocket(url, protocols) {
+      const s = String(url || '');
+      if (s.includes('/connect-websocket') || window.location?.protocol === 'plugin:') {
+        return makeClosedWebSocketStub(s);
+      }
+      try {
+        return protocols !== undefined ? new OrigWebSocket(url, protocols) : new OrigWebSocket(url);
+      } catch {
+        return makeClosedWebSocketStub(s);
+      }
+    };
+    PatchedWebSocket.CONNECTING = 0;
+    PatchedWebSocket.OPEN = 1;
+    PatchedWebSocket.CLOSING = 2;
+    PatchedWebSocket.CLOSED = 3;
+    PatchedWebSocket.prototype = OrigWebSocket.prototype;
+    window.WebSocket = PatchedWebSocket;
   }
 
   let effectiveCascadeId = mode === 'chat'

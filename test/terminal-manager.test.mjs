@@ -3362,4 +3362,174 @@ describe('Terminal Manager Connect framing, PTY RPCs, Quoting, and VT100 Emulato
       rmSync(emptyAppData, { recursive: true, force: true });
     }
   });
+
+  it('SC-15: disables 2.35.2 WebSocket RPC dialing via useWebSocket=false, guards plugin:// WebSocket against synchronous HTTPS SecurityError, and allows https loopback frame-ancestors', async () => {
+    const prevUiTok = process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
+    process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN = 'tok-sc15';
+    try {
+      const apis = new Map();
+      registerJetboxProxyRoutes(
+        { page() {}, api: (p, fn) => apis.set(p, fn) },
+        { rpcFn: async (method) => ({ forwarded: method }) }
+      );
+      const ctx = {
+        req: {
+          url: '/jetbox-terminal?token=tok-sc15',
+          headers: { origin: 'plugin://hangar-63588' },
+        },
+        query: { token: 'tok-sc15' },
+      };
+      const termRouteRes = await apis.get('/jetbox-terminal')({ cascadeId: 'conv-sc15', terminalId: 'term-sc15', hostTheme: 'dark' }, ctx);
+      const chatRouteRes = await apis.get('/jetbox-chat')({ cascadeId: 'conv-sc15', hostTheme: 'dark' }, ctx);
+      assert.equal(termRouteRes.status, 200);
+      assert.equal(chatRouteRes.status, 200);
+      for (const res of [termRouteRes, chatRouteRes]) {
+        const csp = String(res.headers?.['Content-Security-Policy'] || '');
+        assert.match(csp, /https:\/\/127\.0\.0\.1:\*/);
+        assert.match(csp, /https:\/\/localhost:\*/);
+        assert.match(csp, /\bplugin:/);
+      }
+
+      const runPluginIframeBoot = (html, pathname) => {
+        const inlineMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+        const winListeners = {};
+        const workerUrls = [];
+        class SecurityThrowingWebSocket {
+          constructor(url) {
+            const s = String(url || '');
+            if (s.startsWith('ws://') && !/^ws:\/\/(?:localhost|127\.0\.0\.1)(?::|\/|$)/i.test(s)) {
+              const err = new Error("Failed to construct 'WebSocket': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.");
+              err.name = 'SecurityError';
+              throw err;
+            }
+          }
+        }
+        SecurityThrowingWebSocket.CONNECTING = 0;
+        SecurityThrowingWebSocket.OPEN = 1;
+        SecurityThrowingWebSocket.CLOSING = 2;
+        SecurityThrowingWebSocket.CLOSED = 3;
+
+        const win = {
+          location: {
+            protocol: 'plugin:',
+            host: 'hangar-63588',
+            hostname: 'hangar-63588',
+            origin: 'plugin://hangar-63588',
+            pathname,
+            search: '?token=tok-sc15',
+            href: `plugin://hangar-63588${pathname}?token=tok-sc15`,
+          },
+          history: {
+            replaceState(_s, _t, nextUrl) {
+              const [p, q = ''] = String(nextUrl).split('?');
+              win.location.pathname = p;
+              win.location.search = q ? `?${q}` : '';
+              win.location.href = `plugin://hangar-63588${p}${win.location.search}`;
+            },
+            pushState(_s, _t, nextUrl) {
+              const [p, q = ''] = String(nextUrl).split('?');
+              win.location.pathname = p;
+              win.location.search = q ? `?${q}` : '';
+              win.location.href = `plugin://hangar-63588${p}${win.location.search}`;
+            },
+          },
+          localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+          sessionStorage: { getItem: () => null, setItem() {} },
+          navigator: { userAgent: 'Windows', clipboard: { writeText: async () => {} } },
+          parent: { postMessage() {} },
+          addEventListener(ev, fn) { (winListeners[ev] = winListeners[ev] || []).push(fn); },
+          removeEventListener() {},
+          dispatchEvent() {},
+          WebSocket: SecurityThrowingWebSocket,
+          Worker: function MockWorker(u) { workerUrls.push(String(u)); },
+          document: {
+            hidden: false,
+            documentElement: { classList: { toggle() {} }, style: {}, setAttribute() {}, removeAttribute() {} },
+            addEventListener() {},
+            querySelector: () => null,
+            querySelectorAll: () => [],
+          },
+          Response,
+          Headers,
+          ReadableStream,
+          TextEncoder,
+          TextDecoder,
+          Uint8Array,
+          DataView,
+          URL,
+          URLSearchParams,
+          setTimeout,
+          clearTimeout,
+          fetch: async (_url, init) => {
+            const body = JSON.parse(String(init?.body || '{}'));
+            const out = await apis.get('/api/terminal/ls-rpc')(body, ctx);
+            return new Response(JSON.stringify(out), { status: 200 });
+          },
+        };
+        win.window = win;
+        vm.runInNewContext(inlineMatch[1], win);
+        return { win, winListeners, workerUrls };
+      };
+
+      const termBoot = runPluginIframeBoot(termRouteRes.body, '/jetbox-terminal');
+      assert.equal(new URLSearchParams(termBoot.win.location.search).get('useWebSocket'), 'false');
+
+      const chatBoot = runPluginIframeBoot(chatRouteRes.body, '/jetbox-chat');
+      assert.equal(new URLSearchParams(chatBoot.win.location.search).get('useWebSocket'), 'false');
+
+      // Switching Side Question cascade via postMessage must preserve useWebSocket=false in location.search
+      for (const fn of chatBoot.winListeners.message || []) {
+        fn({
+          source: chatBoot.win.parent,
+          origin: 'plugin://hangar-63588',
+          data: { type: 'hangar-sidechat-switch-cascade', payload: { cascadeId: 'conv-sc15-next' } },
+        });
+      }
+      assert.equal(new URLSearchParams(chatBoot.win.location.search).get('useWebSocket'), 'false');
+
+      // PatchedWorker must append ?token= under plugin://hangar-63588 even when Node URL.origin is 'null'
+      new termBoot.win.Worker('/workers/shiki_worker.js');
+      assert.equal(termBoot.workerUrls[0], '/workers/shiki_worker.js?token=tok-sc15');
+
+      // Defense-in-depth: Antigravity 2.35.2 Dtc + qSd fallback must NOT throw synchronous SecurityError on ws://hangar-63588/connect-websocket
+      class WsDialError extends Error {
+        constructor(msg, diagnostics) {
+          super(msg);
+          this.diagnostics = diagnostics;
+        }
+      }
+      const dialDtc = () => new Promise((resolve, reject) => {
+        const ws = new termBoot.win.WebSocket('ws://hangar-63588/connect-websocket');
+        ws.binaryType = 'arraybuffer';
+        let settled = false;
+        const fail = (msg) => {
+          if (settled) return;
+          settled = true;
+          reject(new WsDialError(msg, { hadOpened: false }));
+        };
+        ws.onopen = () => resolve(ws);
+        ws.onerror = () => fail('Failed to establish WebSocket');
+        ws.onclose = () => fail('WebSocket closed before opening');
+      });
+      let fellBackToHttp = false;
+      try {
+        await dialDtc();
+      } catch (err) {
+        assert.ok(err instanceof WsDialError, `Expected async WsDialError fallback, got ${err?.name}: ${err?.message}`);
+        if (!err.diagnostics.hadOpened) {
+          fellBackToHttp = true;
+        }
+      }
+      assert.equal(fellBackToHttp, true);
+      const rpcRes = await termBoot.win.fetch('plugin://hangar-63588/exa.language_server_pb.LanguageServerService/GetLocalUserInfo', {
+        method: 'POST',
+        body: encodeConnectFrame({}),
+      });
+      const frames = parseConnectFrames(Buffer.from(await rpcRes.arrayBuffer())).frames;
+      assert.equal(frames[0]?.data?.forwarded, 'GetLocalUserInfo');
+    } finally {
+      if (prevUiTok === undefined) delete process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
+      else process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN = prevUiTok;
+    }
+  });
 });
