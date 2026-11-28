@@ -59,6 +59,7 @@ describe('Hangar Extensions tab and Settings pane', () => {
           id: 'context-monitor',
           name: 'Context & Quota Monitor',
           latestVersion: '1.4.0',
+          updateAvailable: true,
           capabilityTier: 'TIER_1_TELEMETRY',
           author: { name: 'Arthur Cavallari', verified: true },
           funding: 'https://github.com/sponsors/arthurcavallari',
@@ -110,6 +111,18 @@ describe('Hangar Extensions tab and Settings pane', () => {
     assert.equal(unfundedCardSponsor.classList.contains('hidden'), true);
     storeViewEl.querySelector('[data-subtab="installed"]').click();
 
+    const storeShell = storeViewEl.querySelector('[data-role="store-shell"]');
+    assert.equal(storeShell.classList.contains('store-shell'), true);
+    const storeHeader = storeViewEl.querySelector('.store-header');
+    assert.ok(storeHeader.querySelector('.store-header-top'));
+    assert.ok(storeHeader.querySelector('.store-header-meta'));
+    assert.ok(storeHeader.querySelector('.store-header-nav'));
+    assert.ok(storeHeader.querySelector('.store-header-nav .store-header-utils'));
+    assert.equal(
+      storeViewEl.querySelector('[data-role="installed-sidecars"]').classList.contains('catalog-grid'),
+      true,
+    );
+
     const verPill = storeViewEl.querySelector('[data-role="hangar-ver-pill"]');
     assert.equal(verPill.classList.contains('hidden'), false);
     assert.equal(verPill.textContent, 'Hangar v1.2.5');
@@ -127,7 +140,18 @@ describe('Hangar Extensions tab and Settings pane', () => {
 
     const cmCard = storeViewEl.querySelector('.agy-card[data-sidecar-id="context-monitor"]');
     assert.equal(cmCard.querySelector('[data-role="title"]').textContent, 'Context & Budget Monitor');
+    assert.equal(cmCard.querySelector('[data-role="title"]').title, 'Context & Budget Monitor');
+    const cmSubrow = cmCard.querySelector('.manager-card-subrow');
+    assert.ok(cmSubrow);
+    assert.equal(cmSubrow.parentElement, cmCard);
+    assert.equal(cmCard.querySelector('.manager-card-top .manager-card-subrow'), null);
+    assert.equal(cmCard.querySelector('[data-role="meta-sub"]').textContent, 'v1.3.0 → v1.4.0 · Local');
+    const cmGlobalBtn = cmCard.querySelector('[data-role="global-btn"]');
+    assert.equal(cmGlobalBtn.querySelector('.label-narrow')?.textContent, 'Global');
+    assert.equal(cmGlobalBtn.querySelector('.label-wide')?.textContent, 'All Workspaces');
     const cmGlobsToggle = cmCard.querySelector('[data-role="globs-toggle"]');
+    assert.equal(cmGlobsToggle.querySelector('.label-narrow')?.textContent, 'Globs');
+    assert.equal(cmGlobsToggle.querySelector('.label-wide')?.textContent, 'Auto-open globs');
     const cmGlobsDrawer = cmCard.querySelector('[data-role="globs-drawer"]');
     assert.equal(cmGlobsToggle.getAttribute('aria-expanded'), 'false');
     assert.equal(cmGlobsDrawer.classList.contains('hidden'), true);
@@ -152,6 +176,7 @@ describe('Hangar Extensions tab and Settings pane', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(savedWorkspaces)), [['context-monitor', []]]);
 
     const pluginCard = storeViewEl.querySelector('.agy-card[data-sidecar-id="my-plugin/pane"]');
+    assert.equal(pluginCard.querySelector('[data-role="meta-sub"]').textContent, 'v1.0.0 · my-plugin');
     assert.equal(pluginCard.querySelector('[data-role="globs-drawer"]').classList.contains('hidden'), true);
     const pluginHibBtn = pluginCard.querySelector('[data-role="hibernate-btn"]');
     assert.equal(pluginHibBtn.disabled, true);
@@ -174,6 +199,11 @@ describe('Hangar Extensions tab and Settings pane', () => {
           isRunning: true, isErrored: false, builtin: true, webPort: 54979,
           workspaces: ['*'], autoHibernate: false, autoHibernateLocked: true,
         },
+        {
+          sidecarId: 'builtin/idle_pane', displayName: 'Idle Builtin', statusBadge: 'STOPPED',
+          isRunning: false, isErrored: false, builtin: true,
+          workspaces: ['*'], autoHibernate: false, autoHibernateLocked: true,
+        },
       ],
       plugins: [
         { name: 'cloudflare', displayName: 'Cloudflare', dir: 'cloudflare', pluginId: '', installedVersion: '1.0.4', counts: { skills: 22, mcpServers: 1 } },
@@ -184,10 +214,15 @@ describe('Hangar Extensions tab and Settings pane', () => {
       onUpdateSettings: async (patch) => settingsPatches.push(patch),
     });
     assert.equal(cmGlobsDrawer.classList.contains('hidden'), false);
+    assert.equal(cmCard.querySelector('[data-role="meta-sub"]').textContent, 'v1.3.0 · Local');
     assert.equal(pluginCard.querySelector('[data-role="globs-drawer"]').classList.contains('hidden'), true);
     const swarmCard = storeViewEl.querySelector('.agy-card[data-sidecar-id="swarm/swarm_board"]');
     assert.equal(swarmCard.querySelector('[data-role="builtin-badge"]').classList.contains('hidden'), false);
-    assert.equal(swarmCard.querySelector('[data-role="meta-sub"]').textContent, 'swarm/swarm_board • :54979');
+    assert.equal(swarmCard.querySelector('[data-role="meta-sub"]').textContent, ':54979');
+    assert.equal(swarmCard.querySelector('[data-role="meta-sub"] .meta-port')?.textContent, ':54979');
+    const idleBuiltinCard = storeViewEl.querySelector('.agy-card[data-sidecar-id="builtin/idle_pane"]');
+    assert.equal(idleBuiltinCard.querySelector('[data-role="meta-sub"]').textContent, '');
+    assert.equal(storeViewEl.querySelector('[data-role="plugin-list"]').classList.contains('catalog-grid'), true);
     const cfCard = storeViewEl.querySelector('.agy-card[data-plugin-dir="cloudflare"]');
     assert.equal(cfCard.querySelector('[data-role="title"]').textContent, 'Cloudflare');
     assert.equal(cfCard.dataset.pluginName, 'cloudflare');
@@ -199,6 +234,7 @@ describe('Hangar Extensions tab and Settings pane', () => {
     const porterCard = storeViewEl.querySelector('.agy-card[data-plugin-dir="agy-plugin-porter"]');
     assert.equal(porterCard.querySelector('[data-role="meta"]').textContent, 'v0.3.1 • hangar • 1 skill, 1 MCP server');
     assert.equal(porterCard.querySelector('[data-role="badges"]').innerHTML.includes('>Plugin<'), false);
+    assert.equal(porterCard.querySelector('.manager-card-top [data-role="badges"]'), null);
     assert.match(porterCard.querySelector('[data-role="badges"]').textContent, /Tier 3/);
 
     const settingsBtn = storeViewEl.querySelector('[data-role="settings-btn"]');
@@ -210,6 +246,8 @@ describe('Hangar Extensions tab and Settings pane', () => {
     assert.equal(settingsBtn.getAttribute('aria-pressed'), 'true');
     assert.equal(settingsPane.classList.contains('hidden'), false);
     assert.equal(storeViewEl.querySelector('[data-role="pane-installed"]').classList.contains('hidden'), true);
+    assert.equal(settingsPane.querySelectorAll('.settings-columns > .settings-col-stack').length, 2);
+    assert.equal(settingsPane.querySelectorAll('.agy-card-meta').length, 0);
     const settingsSponsor = settingsPane.querySelector('[data-role="settings-sponsor-link"]');
     assert.ok(settingsSponsor);
     assert.equal(settingsSponsor.getAttribute('href'), 'https://github.com/sponsors/arthurcavallari');
@@ -378,6 +416,7 @@ describe('Hangar Extensions tab and Settings pane', () => {
   it('orders featured and verified first-party extensions at the top of Discover across category filters and live re-renders', async () => {
     const indexHtml = readFileSync(join(UI_DIR, 'index.html'), 'utf8');
     const { window, document, CustomEvent, HTMLElement, DocumentFragment, Node } = parseHTML(indexHtml);
+    if (!window.location) window.location = { search: '' };
     const CSS = { escape: (s) => String(s) };
     window.CSS = CSS;
     const unorderedPackages = [

@@ -103,6 +103,18 @@
     }
   };
 
+  function formatSidecarOrigin(sc) {
+    if (sc?.parentPluginId) return String(sc.parentPluginId);
+    const raw = String(sc?.source || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('plugin:')) return raw.slice('plugin:'.length);
+    const lower = raw.toLowerCase();
+    if (lower === 'registry') return 'Registry';
+    if (lower === 'github') return 'GitHub';
+    if (lower === 'local') return 'Local';
+    return raw;
+  }
+
   function createInstalledCard(
     scId,
     {
@@ -118,21 +130,16 @@
     card.dataset.sidecarId = scId;
     const drawerId = `ws-globs-${String(scId).replace(/[^a-z0-9_-]/gi, '-')}`;
     ns.setHtml(card, ns.html`
-      <div class="agy-card-header">
-        <div class="manager-card-title-group">
-          <div class="manager-card-title-row">
-            <img data-role="card-logo" class="hangar-card-logo hidden" width="18" height="18" alt="" />
-            <span data-role="title" class="manager-card-title"></span>
-            <span data-role="status-badge" class="agy-badge"></span>
-            <span data-role="builtin-badge" class="agy-badge hidden">Built-in</span>
-          </div>
-          <div class="agy-card-meta">${ns.iconSvg('folder', 13)}<span data-role="meta-sub"></span></div>
+      <div class="agy-card-header manager-card-top">
+        <div class="manager-card-heading">
+          <img data-role="card-logo" class="hangar-card-logo hidden" width="18" height="18" alt="" />
+          <span data-role="title" class="manager-card-title"></span>
         </div>
         <div class="agy-card-actions">
-          <button type="button" data-role="fix-agent-btn" class="agy-btn agy-btn-outline has-icon hidden" title="Send sidecar error diagnostics to the agent">
+          <button type="button" data-role="fix-agent-btn" class="agy-btn agy-btn-xs agy-btn-outline has-icon hidden" title="Send sidecar error diagnostics to the agent">
             ${ns.iconSvg('bolt', 16)}<span>Fix with Agent</span>
           </button>
-          <button type="button" data-role="update-btn" class="agy-btn agy-btn-primary has-icon hidden" title="Update sidecar">
+          <button type="button" data-role="update-btn" class="agy-btn agy-btn-xs agy-btn-primary has-icon hidden" title="Update sidecar">
             ${ns.iconSvg('download', 16)}<span>Update</span>
           </button>
           <button type="button" data-role="restart-btn" class="agy-icon-btn" title="Restart sidecar" aria-label="Restart sidecar">
@@ -145,6 +152,13 @@
             <agy-switch><span class="agy-switch-thumb"></span></agy-switch>
           </button>
         </div>
+      </div>
+      <div class="manager-card-subrow">
+        <div class="manager-status-group">
+          <span data-role="status-badge" class="agy-badge"></span>
+          <span data-role="builtin-badge" class="agy-badge stopped hidden">Built-in</span>
+        </div>
+        <span data-role="meta-sub" class="manager-card-meta-inline"></span>
       </div>
       <div data-role="uninstall-confirm" class="agy-consent-bar hidden">
         <span data-role="uninstall-confirm-text"></span>
@@ -164,10 +178,10 @@
       <div data-role="desc" class="manager-card-desc"></div>
       <div class="ws-card-footer">
         <div class="manager-scope-actions">
-          <button type="button" data-role="global-btn" class="agy-btn has-icon">
-            ${ns.iconSvg('globe', 16)}<span>All Workspaces</span>
+          <button type="button" data-role="global-btn" class="agy-btn agy-btn-xs has-icon">
+            ${ns.iconSvg('globe', 16)}<span class="label-narrow">Global</span><span class="label-wide">All Workspaces</span>
           </button>
-          <button type="button" data-role="hibernate-btn" class="agy-btn has-icon"></button>
+          <button type="button" data-role="hibernate-btn" class="agy-btn agy-btn-xs has-icon"></button>
         </div>
         <button
           type="button"
@@ -177,7 +191,8 @@
           aria-controls="${drawerId}"
         >
           ${ns.iconSvg('expand_more', 16, 'ws-scope-chev')}
-          <span>Auto-open globs</span>
+          <span class="label-narrow">Globs</span>
+          <span class="label-wide">Auto-open globs</span>
           <span data-role="globs-count" class="agy-count-pill hidden"></span>
         </button>
       </div>
@@ -350,6 +365,7 @@
   }
 
   ns.reconcileInstalledPane = function reconcileInstalledPane(paneEl, opts) {
+    paneEl?.classList?.add?.('catalog-grid');
     const { sidecars, registryPackages, activeWorkspace, onSaveWorkspaces } = opts;
     const regMap = new Map((registryPackages || []).map((p) => [p.id, p]));
     const seenIds = new Set();
@@ -381,6 +397,7 @@
         }
       }
       q('title').textContent = sc.displayName;
+      q('title').title = sc.displayName || '';
       q('restart-btn').title = `Restart ${scLabel}`;
       q('restart-btn').setAttribute?.('aria-label', `Restart ${scLabel}`);
       q('uninstall-btn').title = `Uninstall ${scLabel}`;
@@ -390,10 +407,17 @@
         : `Enable or disable ${scLabel}`;
       q('proc-btn').setAttribute?.('aria-label', `Enable or disable ${scLabel}`);
 
-      const metaParts = [sc.sidecarId];
-      if (!sc.builtin) metaParts.push(verLabel, sc.source);
-      if (sc.webPort) metaParts.push(`:${sc.webPort}`);
-      q('meta-sub').textContent = metaParts.filter(Boolean).join(' • ');
+      const origin = formatSidecarOrigin(sc);
+      const baseMeta = sc.builtin ? '' : [verLabel, origin].filter(Boolean).join(' · ');
+      const metaSig = `${baseMeta}|${sc.webPort || ''}`;
+      const metaSubEl = q('meta-sub');
+      if (metaSubEl.dataset.sig !== metaSig) {
+        metaSubEl.dataset.sig = metaSig;
+        const portTpl = sc.webPort
+          ? ns.html`<span class="meta-port">${baseMeta ? ns.html`<span class="meta-sep"> · </span>` : ''}:${String(sc.webPort)}</span>`
+          : '';
+        ns.setHtml(metaSubEl, ns.html`${baseMeta}${portTpl}`);
+      }
       q('builtin-badge')?.classList.toggle('hidden', !sc.builtin);
       const statusBadge = q('status-badge');
       const badgeSig = `${badgeInfo.state}:${badgeInfo.label}`;
@@ -406,7 +430,7 @@
 
       const isGlobal = sc.scope === 'global' || (sc.workspaces || []).includes('*');
       const globalBtn = q('global-btn');
-      globalBtn.className = `agy-btn has-icon ${isGlobal ? 'agy-btn-secondary' : 'agy-btn-outline'}`;
+      globalBtn.className = `agy-btn agy-btn-xs has-icon ${isGlobal ? 'agy-btn-secondary' : 'agy-btn-outline'}`;
       globalBtn.classList.toggle('active', isGlobal);
       globalBtn.setAttribute?.('aria-pressed', String(isGlobal));
       globalBtn.title = isGlobal
@@ -417,7 +441,7 @@
       const hibSig = `${Boolean(sc.autoHibernate)}:${Boolean(sc.autoHibernateLocked)}`;
       if (hibBtn.dataset.sig !== hibSig) {
         hibBtn.dataset.sig = hibSig;
-        hibBtn.className = `agy-btn has-icon ${sc.autoHibernate ? 'agy-btn-secondary' : 'agy-btn-outline'}`;
+        hibBtn.className = `agy-btn agy-btn-xs has-icon ${sc.autoHibernate ? 'agy-btn-secondary' : 'agy-btn-outline'}`;
         ns.setHtml(hibBtn, ns.html`${ns.iconSvg('bolt', 16)}<span>Auto-Sleep</span>`);
         hibBtn.title = sc.autoHibernateLocked
           ? "A plugin's sidecar starts and stops with its plugin, so it never hibernates"
