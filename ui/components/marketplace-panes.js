@@ -203,6 +203,7 @@
       const metaSig = JSON.stringify([
         pkg.name,
         pkg.kind || 'sidecar',
+        Boolean(pkg.port),
         pkg.port?.from || '',
         (pkg.portedFrom || []).join(','),
         tier.state,
@@ -257,8 +258,9 @@
         const licenseTpl = pkg.license
           ? ns.html`<span data-role="pkg-license" class="discover-license" title="License">${pkg.license}</span>`
           : '';
+        const homepageLabel = link ? `${link.label} — ${pkg.name}` : '';
         const homepageTpl = link
-          ? ns.html`<a data-role="pkg-homepage" href="${link.href}" target="_blank" rel="noopener noreferrer" class="discover-ext-link" title="${link.title}"><span>${link.label}</span>${ns.iconSvg('open_in_new', 12)}</a>`
+          ? ns.html`<a data-role="pkg-homepage" href="${link.href}" target="_blank" rel="noopener noreferrer" class="discover-ext-link" title="${link.title}" aria-label="${homepageLabel}"><span>${link.label}</span>${ns.iconSvg('open_in_new', 12)}</a>`
           : '';
         ns.setHtml(
           card.querySelector('[data-role="pkg-footer-meta"]'),
@@ -407,13 +409,13 @@
     let shell = paneEl.querySelector('[data-role="sideload-shell"]');
     if (!shell) {
       ns.setHtml(paneEl, ns.html`
-        <div data-role="sideload-shell">
+        <div data-role="sideload-shell" class="sideload-shell">
           <div data-role="sideload-banner" class="agy-banner hidden" role="status" aria-live="polite"></div>
           <div class="sideload-grid">
             <div class="agy-card">
               <div class="agy-card-header manager-card-top">
                 <div class="manager-card-heading">
-                  <span class="manager-card-title">Link Local Sidecar Folder</span>
+                  <span class="manager-card-title" title="Link Local Sidecar Folder">Link Local Sidecar Folder</span>
                 </div>
                 <span class="agy-badge running">Development</span>
               </div>
@@ -433,7 +435,7 @@
             <div class="agy-card">
               <div class="agy-card-header manager-card-top">
                 <div class="manager-card-heading">
-                  <span class="manager-card-title">Install from GitHub Repository</span>
+                  <span class="manager-card-title" title="Install from GitHub Repository">Install from GitHub Repository</span>
                 </div>
                 <span class="agy-badge starting">Git Clone</span>
               </div>

@@ -257,7 +257,7 @@
   gap: 10px;
 }
 
-.catalog-grid:has(.agy-card.is-scope-open) {
+:is(.catalog-grid, .sideload-grid):has(.agy-card.is-scope-open, .agy-consent-bar:not(.hidden)) {
   align-items: start;
 }
 
@@ -358,7 +358,13 @@
   flex: 1 1 110px;
 }
 
+.manager-card-top:has(:is([data-role="update-btn"], [data-role="fix-agent-btn"]):not(.hidden)) .manager-card-heading {
+  flex-basis: 180px;
+}
+
 .store-shell .agy-card-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
   margin-left: auto;
 }
@@ -464,9 +470,15 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
   padding-top: 8px;
   border-top: 1px solid var(--hub-border);
+}
+
+.ws-card-footer .agy-btn-xs.has-icon {
+  padding-left: 5px;
+  padding-right: 6px;
+  gap: 3px;
 }
 
 .ws-globs-toggle {
@@ -474,8 +486,8 @@
   align-items: center;
   justify-content: flex-start;
   height: 24px;
-  gap: 4px;
-  padding: 0 6px;
+  gap: 3px;
+  padding: 0 4px;
   border-radius: var(--radius-md, 0.375rem);
   border: 1px solid transparent;
   background: transparent;
@@ -716,7 +728,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
 }
 
 .manager-section-label {
@@ -824,11 +836,13 @@
   border-radius: 4px;
   background: var(--hub-muted-bg);
   color: var(--hub-fg);
+  white-space: nowrap;
 }
 
 .store-shell .agy-consent-bar {
   flex-wrap: wrap;
   gap: 8px;
+  margin-bottom: 8px;
 }
 
 .sideload-shell > .agy-banner,
@@ -958,6 +972,13 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
   border-radius: var(--radius-md, 0.375rem);
+  appearance: textfield;
+}
+
+.ws-input.settings-ttl-input::-webkit-inner-spin-button,
+.ws-input.settings-ttl-input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
 }
 
 @container hangar-store (min-width: 580px) {
@@ -971,26 +992,20 @@
   }
 }
 
-@container hangar-store (min-width: 640px) {
+@container hangar-store (min-width: 610px) {
   .store-header.store-main-header {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "top nav"
-      "meta nav";
-    row-gap: 4px;
+      "top utils"
+      "meta tabs";
+    row-gap: 6px;
     column-gap: 12px;
-  }
-
-  .store-header-nav {
-    grid-area: nav;
-    display: flex;
-    align-items: center;
-    gap: 8px;
   }
 
   .store-subtab-group {
     display: inline-flex;
     width: auto;
+    justify-self: end;
   }
 
   .store-ws-pill {
@@ -1005,7 +1020,7 @@
   }
 }
 
-@container hangar-store (min-width: 780px) {
+@container hangar-store (min-width: 860px) {
   .settings-columns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
@@ -1025,9 +1040,20 @@
   .meta-port {
     display: inline;
   }
+
+  .ws-card-footer .agy-btn-xs.has-icon {
+    padding-left: 6px;
+    padding-right: 8px;
+    gap: 4px;
+  }
+
+  .ws-globs-toggle {
+    padding: 0 6px;
+    gap: 4px;
+  }
 }
 
-@container hangar-card (min-width: 420px) {
+@container hangar-card (min-width: 395px) {
   :is(.settings-row, .settings-subrow) {
     flex-direction: row;
     align-items: center;

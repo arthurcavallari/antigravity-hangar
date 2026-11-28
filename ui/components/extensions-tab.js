@@ -334,6 +334,7 @@
           return;
         }
         const val = Math.min(240, raw);
+        if (ttlInput) ttlInput.value = String(val);
         applyUpdate({ hibernateAfterIdleMinutes: val }, `Updated Auto-Sleep idle timeout to ${val}m.`);
       };
       ttlInput?.addEventListener('keydown', (e) => e.key === 'Enter' && commitTtl());
@@ -429,11 +430,6 @@
               <span data-role="hangar-ver-pill" class="agy-count-pill store-ver-pill hidden"></span>
             </div>
             <div class="store-header-nav">
-              <agy-toggle-group data-role="subtab-group" class="agy-toggle-group store-subtab-group" role="tablist" aria-label="Extensions views">
-                <button type="button" data-subtab="installed" class="agy-toggle-item">Installed</button>
-                <button type="button" data-subtab="discover" class="agy-toggle-item">Discover</button>
-                <button type="button" data-subtab="sideload" class="agy-toggle-item">Sideload</button>
-              </agy-toggle-group>
               <div class="store-header-utils">
                 <button type="button" data-role="check-updates-btn" class="agy-icon-btn" title="Check for updates" aria-label="Check for updates">
                   ${ns.iconSvg('refresh', 16)}
@@ -453,6 +449,11 @@
                   ${ns.iconSvg('settings', 16)}
                 </button>
               </div>
+              <agy-toggle-group data-role="subtab-group" class="agy-toggle-group store-subtab-group" role="tablist" aria-label="Extensions views">
+                <button type="button" data-subtab="installed" class="agy-toggle-item">Installed</button>
+                <button type="button" data-subtab="discover" class="agy-toggle-item">Discover</button>
+                <button type="button" data-subtab="sideload" class="agy-toggle-item">Sideload</button>
+              </agy-toggle-group>
             </div>
           </div>
           <div data-role="pane-installed">

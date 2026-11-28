@@ -114,6 +114,7 @@ describe('Hangar Extensions tab and Settings pane', () => {
     assert.equal(cmHomepage.getAttribute('target'), '_blank');
     assert.equal(cmHomepage.getAttribute('rel'), 'noopener noreferrer');
     assert.equal(cmHomepage.title, 'View on GitHub');
+    assert.equal(cmHomepage.getAttribute('aria-label'), 'GitHub — Context & Quota Monitor');
     assert.equal(cmHomepage.textContent.trim(), 'GitHub');
     assert.ok(cmHomepage.querySelector('svg'));
     const unfundedDiscover = storeViewEl.querySelector('.agy-card[data-pkg-id="unfunded-pkg"]');
@@ -127,7 +128,11 @@ describe('Hangar Extensions tab and Settings pane', () => {
     assert.equal(unfundedCardSponsor.classList.contains('hidden'), true);
     storeViewEl.querySelector('[data-subtab="sideload"]').click();
     const sideloadPane = storeViewEl.querySelector('[data-role="pane-sideload"]');
-    assert.ok(sideloadPane.querySelector('.sideload-grid'));
+    assert.ok(sideloadPane.querySelector('.sideload-shell .sideload-grid'));
+    assert.equal(
+      sideloadPane.querySelector('.manager-card-title')?.getAttribute('title'),
+      'Link Local Sidecar Folder',
+    );
     assert.equal(sideloadPane.querySelectorAll('.sideload-form').length, 2);
     assert.equal(sideloadPane.querySelectorAll('.sideload-actions').length, 2);
     assert.equal(sideloadPane.querySelectorAll('.agy-card-meta').length, 0);
@@ -138,8 +143,10 @@ describe('Hangar Extensions tab and Settings pane', () => {
     const storeHeader = storeViewEl.querySelector('.store-header');
     assert.ok(storeHeader.querySelector('.store-header-top'));
     assert.ok(storeHeader.querySelector('.store-header-meta'));
-    assert.ok(storeHeader.querySelector('.store-header-nav'));
-    assert.ok(storeHeader.querySelector('.store-header-nav .store-header-utils'));
+    const headerNav = storeHeader.querySelector('.store-header-nav');
+    assert.ok(headerNav);
+    assert.ok(headerNav.querySelector('.store-header-utils'));
+    assert.equal(headerNav.firstElementChild?.classList.contains('store-header-utils'), true);
     assert.equal(
       storeViewEl.querySelector('[data-role="installed-sidecars"]').classList.contains('catalog-grid'),
       true,
