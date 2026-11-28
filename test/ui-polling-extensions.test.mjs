@@ -538,4 +538,44 @@ describe('Hangar Extensions tab and Settings pane', () => {
       for (const stop of timers) stop();
     }
   });
+
+  it('formats host-aware homepage links safely and sets context-monitor homepage in registry.json', () => {
+    const window = {};
+    const ctx = vm.createContext({ window, document: {}, URL });
+    vm.runInContext(readFileSync(join(UI_DIR, 'core.js'), 'utf8'), ctx, { filename: 'core.js' });
+    const fmt = (...args) => JSON.parse(JSON.stringify(window.Hangar.formatHomepageLink(...args)));
+
+    assert.deepEqual(
+      fmt('https://github.com/arthurcavallari/antigravity-notes#readme'),
+      {
+        href: 'https://github.com/arthurcavallari/antigravity-notes#readme',
+        label: 'GitHub',
+        title: 'View on GitHub',
+      },
+    );
+    assert.deepEqual(
+      fmt('https://sub.gitlab.com/org/ext'),
+      { href: 'https://sub.gitlab.com/org/ext', label: 'GitLab', title: 'View on GitLab' },
+    );
+    assert.deepEqual(
+      fmt('https://evilgithub.com/org/ext'),
+      { href: 'https://evilgithub.com/org/ext', label: 'Website', title: 'Open project website' },
+    );
+    assert.deepEqual(
+      fmt(undefined, 'https://github.com/arthurcavallari/antigravity-context-monitor'),
+      {
+        href: 'https://github.com/arthurcavallari/antigravity-context-monitor',
+        label: 'GitHub',
+        title: 'View on GitHub',
+      },
+    );
+    assert.equal(
+      window.Hangar.formatHomepageLink('javascript:alert(1)', 'https://github.com/acme/repo'),
+      null,
+    );
+
+    const reg = JSON.parse(readFileSync(join(UI_DIR, '..', 'registry.json'), 'utf8'));
+    const cm = reg.packages.find((p) => p.id === 'context-monitor');
+    assert.equal(cm?.homepage, 'https://github.com/arthurcavallari/antigravity-context-monitor#readme');
+  });
 });

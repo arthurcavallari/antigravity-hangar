@@ -32,6 +32,8 @@
         "productivity"
       ],
       "capabilityTier": "TIER_1_TELEMETRY",
+      "license": "MIT",
+      "homepage": "https://github.com/arthurcavallari/antigravity-context-monitor#readme",
       "securityScan": {
         "passed": true,
         "hasPostInstallScripts": false,

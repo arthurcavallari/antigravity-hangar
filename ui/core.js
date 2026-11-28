@@ -81,6 +81,25 @@
     const s = String(raw || '').trim();
     return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : '';
   };
+  ns.formatHomepageLink = (rawHomepage, fallbackRepoUrl = '') => {
+    const hasExplicit = rawHomepage !== undefined && rawHomepage !== null && String(rawHomepage).trim() !== '';
+    const href = hasExplicit
+      ? ns.sanitizeHttpsUrl(rawHomepage)
+      : ns.sanitizeHttpsUrl(fallbackRepoUrl);
+    if (!href) return null;
+    try {
+      const host = new URL(href).hostname.toLowerCase();
+      if (host === 'github.com' || host.endsWith('.github.com')) {
+        return { href, label: 'GitHub', title: 'View on GitHub' };
+      }
+      if (host === 'gitlab.com' || host.endsWith('.gitlab.com')) {
+        return { href, label: 'GitLab', title: 'View on GitLab' };
+      }
+      return { href, label: 'Website', title: 'Open project website' };
+    } catch {
+      return null;
+    }
+  };
   ns.resolveSidecarAssetUrl = (raw = '') => {
     const s = String(raw || '').trim();
     if (!s) return '';
