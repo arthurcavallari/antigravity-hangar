@@ -74,6 +74,7 @@ describe('Hangar Extensions tab and Settings pane', () => {
           capabilityTier: 'TIER_1_TELEMETRY',
           funding: 'javascript:alert(1)',
           homepage: 'javascript:alert(1)',
+          release: { gitRepo: 'https://github.com/acme/unfunded' },
           categories: ['devops'],
         },
       ],
@@ -94,12 +95,27 @@ describe('Hangar Extensions tab and Settings pane', () => {
     assert.equal(storeViewEl.querySelectorAll('[data-subtab]').length, 3);
     storeViewEl.querySelector('[data-subtab="discover"]').click();
     assert.equal(storeViewEl.querySelectorAll('[data-cat]').length, 5);
+    assert.equal(
+      storeViewEl.querySelector('[data-role="discover-list"]').classList.contains('catalog-grid'),
+      true,
+    );
     const cmDiscover = storeViewEl.querySelector('.agy-card[data-pkg-id="context-monitor"]');
-    assert.equal(cmDiscover.querySelector('[data-role="pkg-license"]').textContent, 'MIT');
-    const cmHomepage = cmDiscover.querySelector('[data-role="pkg-homepage"]');
+    assert.equal(
+      cmDiscover.querySelector('.discover-card-footer [data-role="pkg-license"]')?.textContent,
+      'MIT',
+    );
+    const cmTier = cmDiscover.querySelector('.discover-card-footer [data-role="pkg-tier"]');
+    assert.ok(cmTier);
+    assert.equal(cmTier.querySelector('.label-narrow')?.textContent, 'Tier 1');
+    assert.equal(cmTier.querySelector('.label-wide')?.textContent, 'Tier 1 · Telemetry');
+    const cmHomepage = cmDiscover.querySelector('.discover-card-footer [data-role="pkg-homepage"]');
+    assert.ok(cmHomepage);
     assert.equal(cmHomepage.getAttribute('href'), 'https://github.com/arthurcavallari/antigravity-context-monitor');
     assert.equal(cmHomepage.getAttribute('target'), '_blank');
     assert.equal(cmHomepage.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(cmHomepage.title, 'View on GitHub');
+    assert.equal(cmHomepage.textContent.trim(), 'GitHub');
+    assert.ok(cmHomepage.querySelector('svg'));
     const unfundedDiscover = storeViewEl.querySelector('.agy-card[data-pkg-id="unfunded-pkg"]');
     assert.equal(unfundedDiscover.querySelector('[data-role="pkg-homepage"]'), null);
     assert.equal(unfundedDiscover.querySelector('[data-role="pkg-license"]'), null);
@@ -109,6 +125,12 @@ describe('Hangar Extensions tab and Settings pane', () => {
     assert.equal(fundedCardSponsor.title, 'Sponsor Arthur Cavallari');
     const unfundedCardSponsor = storeViewEl.querySelector('.agy-card[data-pkg-id="unfunded-pkg"] [data-role="pkg-sponsor-link"]');
     assert.equal(unfundedCardSponsor.classList.contains('hidden'), true);
+    storeViewEl.querySelector('[data-subtab="sideload"]').click();
+    const sideloadPane = storeViewEl.querySelector('[data-role="pane-sideload"]');
+    assert.ok(sideloadPane.querySelector('.sideload-grid'));
+    assert.equal(sideloadPane.querySelectorAll('.sideload-form').length, 2);
+    assert.equal(sideloadPane.querySelectorAll('.sideload-actions').length, 2);
+    assert.equal(sideloadPane.querySelectorAll('.agy-card-meta').length, 0);
     storeViewEl.querySelector('[data-subtab="installed"]').click();
 
     const storeShell = storeViewEl.querySelector('[data-role="store-shell"]');
@@ -556,6 +578,31 @@ describe('Hangar Extensions tab and Settings pane', () => {
       ]);
 
       storeViewEl.querySelector('[data-cat="all"]').click();
+      const tobCard = storeViewEl.querySelector('.agy-card[data-pkg-id="tob-sharp-edges"]');
+      assert.match(tobCard.querySelector('[data-role="pkg-meta"]').textContent, /from Claude Code/);
+      assert.equal(tobCard.querySelector('[data-role="pkg-kind"]').textContent.trim(), 'Plugin');
+
+      const catSelect = storeViewEl.querySelector('[data-role="discover-cat-select"]');
+      assert.ok(catSelect);
+      assert.deepEqual(
+        Array.from(catSelect.querySelectorAll('option'), (o) => o.value),
+        ['all', 'telemetry', 'devops', 'productivity', 'security'],
+      );
+      for (const opt of catSelect.querySelectorAll('option')) {
+        opt.selected = opt.value === 'security';
+      }
+      assert.equal(catSelect.value, 'security');
+      catSelect.dispatchEvent(new CustomEvent('change'));
+      assert.deepEqual(cardIds(), ['tob-sharp-edges']);
+      assert.equal(storeViewEl.querySelector('[data-cat="security"]').classList.contains('active'), true);
+
+      ns.setDiscoverQuery('notes');
+      storeViewEl.querySelector('[data-subtab="discover"]').click();
+      assert.equal(catSelect.value, 'all');
+      assert.equal(storeViewEl.querySelector('[data-cat="all"]').classList.contains('active'), true);
+      assert.deepEqual(cardIds(), ['notes']);
+      ns.setDiscoverQuery('');
+      storeViewEl.querySelector('[data-subtab="discover"]').click();
       assert.deepEqual(
         Array.from(ns.sortDiscoverPackages(unorderedPackages, ['notes']), (p) => p.id),
         ['notes', 'agy-plugin-porter', 'context-monitor', 'anthropic-feature-dev', 'tob-sharp-edges'],

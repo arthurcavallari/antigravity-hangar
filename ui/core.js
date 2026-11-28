@@ -88,7 +88,15 @@
       : ns.sanitizeHttpsUrl(fallbackRepoUrl);
     if (!href) return null;
     try {
-      const host = new URL(href).hostname.toLowerCase();
+      const UrlCtor = typeof URL === 'function' ? URL : window?.URL;
+      let host = '';
+      if (typeof UrlCtor === 'function') {
+        host = new UrlCtor(href).hostname.toLowerCase();
+      } else {
+        const m = href.match(/^https:\/\/(?:[^@/?#]*@)?(\[[^\]]+\]|[^:/?#]+)(?::\d+)?(?:[/?#]|$)/i);
+        if (!m || !m[1]) return null;
+        host = m[1].toLowerCase();
+      }
       if (host === 'github.com' || host.endsWith('.github.com')) {
         return { href, label: 'GitHub', title: 'View on GitHub' };
       }
