@@ -378,6 +378,22 @@ describe('lib/telemetry.mjs client telemetry engine', () => {
     assert.equal(classifyInstallError(new Error('SHA-256 mismatch: expected a, got b')), 'hash_mismatch');
 
     assert.equal(classifyInstallError(new Error('Failed to download tarball (503)')), 'download_failed');
+    assert.equal(
+      classifyInstallError(
+        new TypeError('fetch failed', {
+          cause: Object.assign(new Error('connect timeout'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+        })
+      ),
+      'download_failed'
+    );
+    assert.equal(
+      classifyInstallError(
+        new TypeError('fetch failed', {
+          cause: Object.assign(new Error('getaddrinfo ENOTFOUND hangar.arthurcavallari.dev'), { code: 'ENOTFOUND' }),
+        })
+      ),
+      'download_failed'
+    );
     assert.equal(classifyInstallError(new Error("Couldn't port foo: bad manifest")), 'port_failed');
     assert.equal(classifyInstallError(new Error('agy plugin install failed: EBUSY')), 'agy_install_failed');
     assert.equal(classifyInstallError(new Error('ManageSidecar failed: timeout')), 'rpc_failed');
