@@ -527,6 +527,9 @@ describe('config-store and child iframe URL normalization', () => {
       const corruptCfg = loadHangarConfig(corruptPath);
       assert.equal(isHangarConfigUnparseable(corruptCfg), true);
       assert.equal(isTelemetryEnabled(corruptCfg, {}), false);
+      assert.equal(isTelemetryEnabled(null, {}), false);
+      assert.equal(isTelemetryEnabled('bad', {}), false);
+      assert.equal(isTelemetryEnabled([], {}), false);
       assert.equal(isHangarConfigUnparseable({}), false);
       assert.equal(isHangarConfigUnparseable(null), false);
 

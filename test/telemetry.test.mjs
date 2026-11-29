@@ -344,6 +344,7 @@ describe('lib/telemetry.mjs client telemetry engine', () => {
         packagesDir,
         pluginsDir,
         terminalsPath,
+        sideChatCount: 0,
       });
 
       assert.equal(headers['X-Hangar-Install-Id'], VALID_UUID);

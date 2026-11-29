@@ -51,11 +51,17 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
 
       const sidecarsDir = join(dir, 'sidecars');
       const packagesDir = join(dir, 'packages');
+      const pluginsDir = join(dir, 'plugins');
+      const terminalsPath = join(dir, 'terminals.json');
       // Before sidecar.json exists on disk, stale hangar.json rule must not mark package as installed
       const catalogNotOnDisk = await fetchRegistry({
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         fetchFn: async () => ({
           ok: true,
           json: async () => ({
@@ -72,6 +78,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         fetchFn: async () => ({
           ok: true,
           json: async () => ({
@@ -102,6 +112,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         fetchFn: async () => ({
           ok: true,
           json: async () => ({
@@ -149,6 +163,9 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         sidecarsDir: join(dir, 'sidecars'),
         packagesDir: join(dir, 'packages'),
         pluginsDir,
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: true,
         fetchFn: async (url) => {
           fetched.push(url);
@@ -277,6 +294,12 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       let dntOpts = null;
       await fetchRegistry({
         configPath: cfgPath,
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         env: { DO_NOT_TRACK: '1' },
         platform: 'win32',
         fetchFn: async (_url, opts) => {
@@ -288,7 +311,16 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
 
       // Opt-out via HANGAR_TELEMETRY=0
       assert.deepEqual(
-        buildRegistryHeaders(firstLoad, { env: { HANGAR_TELEMETRY: '0' }, platform: 'linux' }),
+        buildRegistryHeaders(firstLoad, {
+          env: { HANGAR_TELEMETRY: '0' },
+          platform: 'linux',
+          homeDir: dir,
+          sidecarsDir,
+          packagesDir,
+          pluginsDir,
+          terminalsPath,
+          sideChatCount: 0,
+        }),
         {}
       );
 
@@ -300,6 +332,12 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       let cfgOptOutOpts = null;
       await fetchRegistry({
         configPath: cfgPath,
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         env: {},
         platform: 'darwin',
         fetchFn: async (_url, opts) => {
@@ -325,6 +363,13 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       let normalizedUrl = '';
       await fetchRegistry({
         configPath: cfgPath,
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
+        noCache: true,
         env: {},
         platform: 'linux',
         fetchFn: async (url) => {
@@ -486,6 +531,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         fetchFn: mockFetch,
         probeUpstream: true,
       });
@@ -599,6 +648,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: true,
         fetchFn: makeFetch({
           'https://registry.example.test/registry.json': {
@@ -725,6 +778,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: true,
         fetchFn: async (url) => {
           requested.push(url);
@@ -774,6 +831,12 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       const catalog = await fetchRegistry({
         configPath: cfgPath,
         sidecarsDir: join(dir, 'sidecars'),
+        packagesDir: join(dir, 'packages'),
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
+        noCache: true,
         env: {},
         fetchFn: async (url, opts) => {
           calls.push({ url, headers: opts?.headers });
@@ -838,6 +901,9 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         sidecarsDir,
         packagesDir,
         pluginsDir,
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: false,
         autoUpdate: true,
         delayMs: 0,
@@ -942,6 +1008,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: true,
         fetchFn: async (url) => {
           if (url === 'https://registry.example.test/registry.json') {
@@ -1055,6 +1125,9 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         sidecarsDir: join(dir, 'sidecars'),
         packagesDir: join(dir, 'packages'),
         pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: false,
         fetchFn: async (url) => {
           if (!url.endsWith('/registry.json')) return { ok: false, status: 404 };

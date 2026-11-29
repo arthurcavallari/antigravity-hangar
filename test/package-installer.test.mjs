@@ -262,6 +262,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: join(dir, 'hangar.json'),
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         fetchFn: async () => ({ ok: false }),
         rpcFn: async (method, payload) => {
           rpcCalls.push({ method, payload });
@@ -315,7 +316,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       };
       const res = await selfUpdateHangar({
         version: '9.0.0', packagesDir: join(dir, 'packages'), sidecarsDir: join(dir, 'sidecars'),
-        configPath: join(dir, 'hangar.json'), agyConfigPath: agyCfgPath,
+        configPath: join(dir, 'hangar.json'), agyConfigPath: agyCfgPath, homeDir: dir,
         fetchFn: async () => ({ ok: false }), rpcFn: async () => ({ ok: true }), execFn, delayMs: 0,
       });
       const kitPkg = JSON.parse(readFileSync(
@@ -383,7 +384,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
 
       await assert.rejects(
         selfUpdateHangar({
-          packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath,
+          packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath, homeDir: dir,
           fetchFn: async () => ({ ok: false }), rpcFn: mockRpc, delayMs: 0,
           execFn: (cmd, args) => {
             if (cmd === 'git' && args[0] === 'clone') {
@@ -415,7 +416,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
 
       await assert.rejects(
         selfUpdateHangar({
-          packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath,
+          packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath, homeDir: dir,
           fetchFn: async () => ({ ok: false }), rpcFn: async () => ({}), delayMs: 0,
           execFn: (cmd, args) => {
             if (cmd === 'git' && args[0] === 'clone') throw new Error('fatal: unable to access repository');
@@ -433,7 +434,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       await assert.rejects(
         installRemoteSidecar({
           sidecarId: 'remote-x', tarballUrl: 'https://registry.example.test/remote-x-2.0.0.tgz', version: '2.0.0',
-          packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath,
+          packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath, homeDir: dir,
           rpcFn: async () => ({}), fetchFn: async () => ({ ok: false, status: 503 }), delayMs: 0,
         }),
         /Failed to download tarball \(503\)/
@@ -442,7 +443,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.deepEqual(readdirSync(packagesDir).sort(), ['hangar@latest', 'remote-x@2.0.0']);
 
       const res = await selfUpdateHangar({
-        packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath,
+        packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath, homeDir: dir,
         fetchFn: async () => ({ ok: false }), rpcFn: async () => ({}), delayMs: 0,
         execFn: (cmd, args) => {
           if (cmd === 'git' && args[0] === 'clone') {
@@ -647,6 +648,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir: join(dir, 'sidecars'),
         configPath: join(dir, 'hangar.json'),
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         fetchFn: async () => ({ ok: false }),
         delayMs: 0,
         execFn: (cmd, args) => {
@@ -692,6 +694,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
             sidecarsDir,
             configPath: join(dir, 'hangar.json'),
             agyConfigPath: agyCfgPath,
+            homeDir: dir,
             fetchFn: async () => ({ ok: false }),
             delayMs: 0,
             verifyRequiredFiles: true,
@@ -760,6 +763,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         rpcFn: async () => ({}),
         fetchFn: mockFetch,
       });
@@ -786,6 +790,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         rpcFn: async () => ({}),
         fetchFn: mockFetch,
         execFn: mockExecWithTier(2),
@@ -804,6 +809,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         rpcFn: async () => ({}),
         fetchFn: mockFetch,
         execFn: mockExecWithTier(1),
@@ -826,6 +832,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         rpcFn: async () => ({}),
         fetchFn: mockFetch,
         execFn: mockExecWithTier(2),
@@ -846,6 +853,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
           sidecarsDir,
           configPath: hangarCfgPath,
           agyConfigPath: agyCfgPath,
+          homeDir: dir,
           rpcFn: async () => ({}),
           fetchFn: async (url, init) => {
             if (url.endsWith('.tgz')) {
@@ -868,6 +876,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         rpcFn: async () => ({}),
         fetchFn: mockFetch,
       });
@@ -882,6 +891,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         rpcFn: async () => ({}),
         fetchFn: mockFetch,
         execFn: (cmd, args) => {
@@ -899,6 +909,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         rpcFn: async () => ({}),
         fetchFn: mockFetch,
       });
@@ -943,6 +954,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         deferRestart: true,
         delayMs: 0,
         execFn: mockExec,
@@ -973,6 +985,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         deferRestart: false,
         delayMs: 0,
         execFn: mockExec,
@@ -988,6 +1001,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         sidecarsDir,
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
+        homeDir: dir,
         deferRestart: true,
         delayMs: 0,
         execFn: mockExec,
@@ -1007,6 +1021,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
           sidecarsDir,
           configPath: hangarCfgPath,
           agyConfigPath: agyCfgPath,
+          homeDir: dir,
           delayMs: 0,
           execFn: (cmd) => {
             if (cmd === 'git') throw new Error('fatal: unable to access repo');
