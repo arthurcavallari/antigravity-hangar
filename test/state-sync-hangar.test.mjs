@@ -513,4 +513,80 @@ describe('Hangar launch.mjs, AGY shell contrast engine, StateSync routes, and Fi
     await sendMsg({ conversationId: '28437aa2-d74e-4f16-b905-941ecdd12118', message: '-hello', title: 'Alert' });
     assert.deepEqual(calls.at(-1).args, ['send-message', '--title', 'Alert', '--', '28437aa2-d74e-4f16-b905-941ecdd12118', '-hello']);
   });
+
+  it('defines @container hangar-store and @container hangar-card responsive layout rules across all Extensions sub-tabs', () => {
+    const stylesCss = readFileSync(join(ROOT, 'ui', 'styles.css'), 'utf8');
+    const compCss = readFileSync(join(ROOT, 'ui', 'components.css'), 'utf8');
+
+    assert.match(
+      stylesCss,
+      /\.store-view\s*\{[\s\S]*?container-name:\s*hangar-store;[\s\S]*?container-type:\s*inline-size;[\s\S]*?scrollbar-gutter:\s*stable;/,
+    );
+    assert.match(
+      compCss,
+      /\.store-shell\s*\{[\s\S]*?max-width:\s*1140px;[\s\S]*?margin-inline:\s*auto;/,
+    );
+    assert.match(
+      compCss,
+      /\.store-shell\s+\.agy-card\s*\{[\s\S]*?container-name:\s*hangar-card;[\s\S]*?container-type:\s*inline-size;/,
+    );
+    assert.match(
+      compCss,
+      /\.sideload-form-slot\s*\{[\s\S]*?container-name:\s*hangar-card;[\s\S]*?container-type:\s*inline-size;/,
+    );
+    for (const bp of ['41\\.4em', '43\\.5em', '720px', '860px']) {
+      assert.match(compCss, new RegExp(`@container\\s+hangar-store\\s*\\(min-width:\\s*${bp}\\)`));
+    }
+    for (const bp of ['18\\.5em', '26\\.5em', '28\\.2em', '30\\.7em']) {
+      assert.match(compCss, new RegExp(`@container\\s+hangar-card\\s*\\(min-width:\\s*${bp}\\)`));
+    }
+    assert.match(
+      compCss,
+      /\.catalog-grid:has\(\.agy-card\.is-scope-open,\s*\.agy-consent-bar:not\(\.hidden\)\)\s*\{[\s\S]*?align-items:\s*start;/,
+    );
+    assert.match(
+      compCss,
+      /\.sideload-grid\s*>\s*\.agy-card\s*\{[\s\S]*?container-type:\s*normal;[\s\S]*?grid-template-rows:\s*subgrid;/,
+    );
+    assert.match(
+      compCss,
+      /\.sideload-grid\s*>\s*\.agy-card:has\(\.agy-consent-bar:not\(\.hidden\)\)\s*\{[\s\S]*?grid-row:\s*span 4;/,
+    );
+    assert.match(
+      compCss,
+      /\.store-shell\s+\.agy-consent-bar\s*\{[\s\S]*?margin-bottom:\s*8px;/,
+    );
+    assert.match(
+      compCss,
+      /\.store-shell\s+\.manager-card-desc\s+code\s*\{[\s\S]*?white-space:\s*nowrap;/,
+    );
+    assert.match(
+      compCss,
+      /\.ws-input\.settings-ttl-input\s*\{[\s\S]*?appearance:\s*textfield;/,
+    );
+    assert.match(
+      compCss,
+      /\.ws-scope-chev\s*\{[\s\S]*?width:\s*16px;[\s\S]*?height:\s*16px;/,
+    );
+    assert.match(
+      compCss,
+      /\.manager-card-top\s*\{[\s\S]*?flex-wrap:\s*wrap;/,
+    );
+    assert.match(
+      compCss,
+      /\.manager-card-heading\s*\{[\s\S]*?flex:\s*1 1 7\.85em;/,
+    );
+    assert.match(
+      compCss,
+      /\.manager-card-meta-line > span\s*\{[\s\S]*?flex:\s*1 1 0%;[\s\S]*?min-width:\s*0;/,
+    );
+    assert.match(
+      stylesCss,
+      /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\.agy-switch\s*\{[\s\S]*?border:\s*1px solid ButtonText;[\s\S]*?\.agy-switch-thumb\s*\{[\s\S]*?forced-color-adjust:\s*none;/,
+    );
+    assert.match(
+      stylesCss,
+      /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\.agy-btn\[aria-pressed="true"\][\s\S]*?background:\s*Highlight;[\s\S]*?color:\s*HighlightText;/,
+    );
+  });
 });

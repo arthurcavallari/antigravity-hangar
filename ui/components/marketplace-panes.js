@@ -13,19 +13,29 @@
   };
   ns.scannedTierConsentHtml = (tierId, verb = 'Install') => ns.html`<strong>${ns.escHtml(ns.formatCapabilityTier(tierId).label)}:</strong> Hangar's scan of the downloaded code found it needs this access. ${verb} anyway?`;
   const declaredTierConsentHtml = (tierId) => ns.html`<strong>${ns.escHtml(ns.formatCapabilityTier(tierId).label)}:</strong> Grants local CLI or agent cascade access. Proceed?`;
+  const PORT_SOURCE_LABELS = {
+    claude: 'Claude Code',
+    gemini: 'Gemini CLI',
+    cursor: 'Cursor',
+    roo: 'Roo Code',
+    codex: 'Codex',
+  };
+
+  function formatPortSource(pkg) {
+    const sources = pkg?.portedFrom?.length
+      ? pkg.portedFrom
+      : (pkg?.port?.from && pkg.port.from !== 'auto' ? [pkg.port.from] : []);
+    if (!pkg?.port && !sources.length) return '';
+    return sources.map((s) => PORT_SOURCE_LABELS[s] || s).join(' + ') || 'another tool';
+  }
 
   function createDiscoverCard(pkgId, paneEl) {
     const card = Object.assign(document.createElement('div'), { className: 'agy-card' });
     card.dataset.pkgId = pkgId;
     ns.setHtml(card, ns.html`
-      <div class="agy-card-header">
-        <div class="manager-card-title-group">
-          <div class="manager-card-title-row">
-            <span data-role="pkg-title" class="manager-card-title"></span>
-            <span data-role="pkg-tier" class="agy-badge" title="Capability Tier"></span>
-            <span data-role="pkg-kind" class="badge-group"></span>
-          </div>
-          <div data-role="pkg-meta" class="agy-card-meta"></div>
+      <div class="agy-card-header manager-card-top">
+        <div class="manager-card-heading">
+          <span data-role="pkg-title" class="manager-card-title"></span>
         </div>
         <div class="agy-card-actions">
           <a
@@ -39,9 +49,10 @@
           >
             ${ns.iconSvg('favorite', 16)}
           </a>
-          <button type="button" data-role="pkg-install-btn" class="agy-btn has-icon"></button>
+          <button type="button" data-role="pkg-install-btn" class="agy-btn agy-btn-xs has-icon"></button>
         </div>
       </div>
+      <div data-role="pkg-meta" class="manager-card-meta-line"></div>
       <div data-role="pkg-desc" class="manager-card-desc"></div>
       <div data-role="consent-bar" class="agy-consent-bar hidden">
         <span data-role="consent-text" class="consent-text"></span>
@@ -51,6 +62,13 @@
         </div>
       </div>
       <div data-role="card-error" class="agy-banner is-error hidden" role="alert"></div>
+      <div class="discover-card-footer">
+        <div class="discover-footer-left">
+          <span data-role="pkg-tier" class="agy-badge" title="Capability Tier"></span>
+          <span data-role="pkg-kind" class="badge-group"></span>
+        </div>
+        <div data-role="pkg-footer-meta" class="discover-footer-right"></div>
+      </div>
     `);
     const q = (role) => card.querySelector(`[data-role="${role}"]`);
     const btn = q('pkg-install-btn');
@@ -185,8 +203,11 @@
       const metaSig = JSON.stringify([
         pkg.name,
         pkg.kind || 'sidecar',
+        Boolean(pkg.port),
         pkg.port?.from || '',
+        (pkg.portedFrom || []).join(','),
         tier.state,
+        tier.shortLabel,
         tier.label,
         Boolean(pkg.author?.verified),
         pkg.author?.name || 'Community',
@@ -195,11 +216,14 @@
         pkg.tagline || '',
         pkg.funding || '',
         pkg.license || '',
-        pkg.homepage || '',
+        pkg.homepage ?? '',
+        pkg.release?.gitRepo || '',
       ]);
       if (card.dataset.metaSig !== metaSig) {
         card.dataset.metaSig = metaSig;
-        card.querySelector('[data-role="pkg-title"]').textContent = pkg.name;
+        const titleEl = card.querySelector('[data-role="pkg-title"]');
+        titleEl.textContent = pkg.name;
+        titleEl.title = pkg.name || '';
         const sponsorEl = card.querySelector('[data-role="pkg-sponsor-link"]');
         const fundingUrl = ns.sanitizeHttpsUrl ? ns.sanitizeHttpsUrl(pkg.funding) : '';
         if (sponsorEl) {
@@ -211,18 +235,36 @@
             sponsorEl.setAttribute('aria-label', sponsorTitle);
           }
         }
-        const homepageUrl = ns.sanitizeHttpsUrl ? ns.sanitizeHttpsUrl(pkg.homepage) : '';
         const tierEl = card.querySelector('[data-role="pkg-tier"]');
         tierEl.className = `agy-badge ${tier.state}`;
-        ns.setHtml(tierEl, ns.html`${ns.iconSvg('shield', 11)}<span>${ns.escHtml(tier.label)}</span>`);
-        ns.setHtml(card.querySelector('[data-role="pkg-kind"]'), isPlugin ? ns.pluginBadgesHtml?.(pkg) || '' : '');
+        tierEl.title = tier.label;
+        ns.setHtml(
+          tierEl,
+          ns.html`${ns.iconSvg('shield', 11)}<span class="label-narrow">${tier.shortLabel}</span><span class="label-wide">${tier.label}</span>`,
+        );
+        ns.setHtml(
+          card.querySelector('[data-role="pkg-kind"]'),
+          isPlugin ? ns.html`<span class="agy-badge starting">Plugin</span>` : '',
+        );
+        const portSource = isPlugin ? formatPortSource(pkg) : '';
+        const metaText = `${pkg.author?.name || 'Community'} · v${pkg.latestVersion || '1.0.0'}${portSource ? ` · from ${portSource}` : ''}`;
         ns.setHtml(
           card.querySelector('[data-role="pkg-meta"]'),
-          ns.html`
-            ${pkg.author?.verified ? ns.iconSvg('verified', 12) : ''}
-            <span>${ns.escHtml(pkg.author?.name || 'Community')} • v${ns.escHtml(pkg.latestVersion || '1.0.0')} • ${ns.escHtml((pkg.categories || []).join(', '))}${pkg.license ? ns.html` • <span data-role="pkg-license" title="License">${pkg.license}</span>` : ''}</span>
-            ${homepageUrl ? ns.html`<a data-role="pkg-homepage" href="${homepageUrl}" target="_blank" rel="noopener noreferrer" title="Open the source">Source</a>` : ''}
-          `,
+          ns.html`${pkg.author?.verified ? ns.iconSvg('verified', 12) : ''}<span>${metaText}</span>`,
+        );
+        const link = ns.formatHomepageLink
+          ? ns.formatHomepageLink(pkg.homepage, pkg.release?.gitRepo || '')
+          : null;
+        const licenseTpl = pkg.license
+          ? ns.html`<span data-role="pkg-license" class="discover-license" title="License">${pkg.license}</span>`
+          : '';
+        const homepageLabel = link ? `${link.label} — ${pkg.name}` : '';
+        const homepageTpl = link
+          ? ns.html`<a data-role="pkg-homepage" href="${link.href}" target="_blank" rel="noopener noreferrer" class="discover-ext-link" title="${link.title}" aria-label="${homepageLabel}"><span>${link.label}</span>${ns.iconSvg('open_in_new', 12)}</a>`
+          : '';
+        ns.setHtml(
+          card.querySelector('[data-role="pkg-footer-meta"]'),
+          ns.html`${licenseTpl}${homepageTpl}`,
         );
         card.querySelector('[data-role="pkg-desc"]').textContent = pkg.tagline || '';
         if (!isPlugin) {
@@ -239,7 +281,7 @@
         if (btn.dataset.btnState !== targetState) {
           btn.dataset.btnState = targetState;
           Object.assign(btn, {
-            className: `agy-btn ${isInstalled ? 'agy-btn-outline' : 'agy-btn-primary'} has-icon`,
+            className: `agy-btn agy-btn-xs ${isInstalled ? 'agy-btn-outline' : 'agy-btn-primary'} has-icon`,
             disabled: isInstalled,
           });
           ns.setHtml(
@@ -275,11 +317,36 @@
   ns.renderDiscoverPane = function renderDiscoverPane(paneEl, ctx = {}) {
     if (!paneEl) return;
     paneEl._ctx = ctx;
+    const categories = ['all', 'telemetry', 'devops', 'productivity', 'security'];
+    const syncCategoryControls = (root) => {
+      root.querySelectorAll('[data-cat]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.cat === activeCategory);
+      });
+      const catGroup = root.querySelector('agy-toggle-group');
+      if (catGroup) {
+        catGroup.value = activeCategory;
+        catGroup.sync?.();
+      }
+      const catSelect = root.querySelector('[data-role="discover-cat-select"]');
+      if (catSelect) {
+        let matchOpt = null;
+        for (const opt of catSelect.querySelectorAll('option')) {
+          if (opt.value === activeCategory) {
+            matchOpt = opt;
+          } else if (opt.selected) {
+            opt.selected = false;
+          }
+        }
+        if (matchOpt) matchOpt.selected = true;
+      }
+    };
     let shell = paneEl.querySelector('[data-role="discover-shell"]');
     if (!shell) {
-      const categories = ['all', 'telemetry', 'devops', 'productivity', 'security'];
       const catButtons = categories.map(
         (c) => ns.html`<button type="button" data-cat="${c}" class="agy-toggle-item">${c.charAt(0).toUpperCase() + c.slice(1)}</button>`,
+      );
+      const catOptions = categories.map(
+        (c) => ns.html`<option value="${c}">${c.charAt(0).toUpperCase() + c.slice(1)}</option>`,
       );
       ns.setHtml(paneEl, ns.html`
         <div data-role="discover-shell">
@@ -288,9 +355,10 @@
               <span class="agy-search-icon">${ns.iconSvg('search', 16)}</span>
               <input type="search" data-role="discover-search" class="agy-search-input" aria-label="Search sidecars and plugins" placeholder="Search sidecars and plugins…" />
             </div>
-            <agy-toggle-group class="agy-toggle-group" aria-label="Filter by category">${catButtons}</agy-toggle-group>
+            <select data-role="discover-cat-select" class="agy-select discover-cat-select" aria-label="Filter by category">${catOptions}</select>
+            <agy-toggle-group class="agy-toggle-group discover-cat-pills" aria-label="Filter by category">${catButtons}</agy-toggle-group>
           </div>
-          <div data-role="discover-list"></div>
+          <div data-role="discover-list" class="catalog-grid"></div>
         </div>
       `);
       shell = paneEl.querySelector('[data-role="discover-shell"]');
@@ -303,20 +371,23 @@
       shell.querySelectorAll('[data-cat]').forEach((btn) => {
         btn.addEventListener('click', () => {
           activeCategory = btn.dataset.cat;
-          shell.querySelectorAll('[data-cat]').forEach((b) => b.classList.toggle('active', b.dataset.cat === activeCategory));
-          const catGroup = shell.querySelector('agy-toggle-group');
-          if (catGroup) catGroup.value = activeCategory;
+          syncCategoryControls(shell);
           reconcileDiscoverList(paneEl);
         });
+      });
+      const catSelect = shell.querySelector('[data-role="discover-cat-select"]');
+      catSelect?.addEventListener('change', (e) => {
+        const nextCat = e?.target?.value || catSelect.value || 'all';
+        activeCategory = categories.includes(nextCat) ? nextCat : 'all';
+        syncCategoryControls(shell);
+        reconcileDiscoverList(paneEl);
       });
     }
     const searchInput = shell.querySelector('[data-role="discover-search"]');
     if (searchInput && document.activeElement !== searchInput && searchInput.value !== searchQuery) {
       searchInput.value = searchQuery;
     }
-    shell.querySelectorAll('[data-cat]').forEach((btn) => btn.classList.toggle('active', btn.dataset.cat === activeCategory));
-    const catGroup = shell.querySelector('agy-toggle-group');
-    if (catGroup) catGroup.value = activeCategory;
+    syncCategoryControls(shell);
     reconcileDiscoverList(paneEl);
   };
 
@@ -338,49 +409,55 @@
     let shell = paneEl.querySelector('[data-role="sideload-shell"]');
     if (!shell) {
       ns.setHtml(paneEl, ns.html`
-        <div data-role="sideload-shell">
+        <div data-role="sideload-shell" class="sideload-shell">
           <div data-role="sideload-banner" class="agy-banner hidden" role="status" aria-live="polite"></div>
-          <div class="agy-card">
-            <div class="agy-card-header">
-              <div class="manager-card-title-group">
-                <div class="manager-card-title-row">
-                  <span class="manager-card-title">Link Local Sidecar Folder</span>
-                  <span class="agy-badge running">Development</span>
+          <div class="sideload-grid">
+            <div class="agy-card">
+              <div class="agy-card-header manager-card-top">
+                <div class="manager-card-heading">
+                  <span class="manager-card-title" title="Link Local Sidecar Folder">Link Local Sidecar Folder</span>
                 </div>
-                <div class="agy-card-meta">Creates a live NTFS junction / symlink to a local directory containing sidecar.json and opens it in the tab bar</div>
+                <span class="agy-badge running">Development</span>
+              </div>
+              <div class="manager-card-desc">Creates a live NTFS junction / symlink to a local directory containing <code>sidecar.json</code> and opens it in the tab bar.</div>
+              <div class="sideload-form-slot">
+                <div class="sideload-form">
+                  <input type="text" data-role="local-path-input" class="ws-input" aria-label="Local sidecar directory path" placeholder="C:/path/to/my-sidecar" />
+                  <div class="sideload-actions">
+                    <button type="button" data-role="validate-btn" class="agy-btn agy-btn-outline has-icon">
+                      ${ns.iconSvg('shield', 16)}<span>Validate</span>
+                    </button>
+                    <button type="button" data-role="link-btn" class="agy-btn agy-btn-primary has-icon">
+                      ${ns.iconSvg('link', 16)}<span>Link Folder</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
-            <div class="ws-add-row">
-              <input type="text" data-role="local-path-input" class="ws-input" aria-label="Local sidecar directory path" placeholder="Local directory path (e.g. C:/path/to/my/agy-sidecar)…" />
-              <button type="button" data-role="validate-btn" class="agy-btn agy-btn-outline has-icon">
-                ${ns.iconSvg('shield', 16)}<span>Validate</span>
-              </button>
-              <button type="button" data-role="link-btn" class="agy-btn agy-btn-primary has-icon">
-                ${ns.iconSvg('link', 16)}<span>Link Folder</span>
-              </button>
-            </div>
-          </div>
-          <div class="agy-card">
-            <div class="agy-card-header">
-              <div class="manager-card-title-group">
-                <div class="manager-card-title-row">
-                  <span class="manager-card-title">Install from GitHub Repository</span>
-                  <span class="agy-badge starting">Git Clone</span>
+            <div class="agy-card">
+              <div class="agy-card-header manager-card-top">
+                <div class="manager-card-heading">
+                  <span class="manager-card-title" title="Install from GitHub Repository">Install from GitHub Repository</span>
                 </div>
-                <div class="agy-card-meta">Clones into ~/.gemini/hangar/packages/ with --ignore-scripts protection</div>
+                <span class="agy-badge starting">Git Clone</span>
               </div>
-            </div>
-            <div class="ws-add-row">
-              <input type="text" data-role="github-repo-input" class="ws-input" aria-label="GitHub repository URL or owner/repo" placeholder="https://github.com/owner/repo or owner/repo…" />
-              <button type="button" data-role="github-install-btn" class="agy-btn agy-btn-primary has-icon">
-                ${ns.iconSvg('download', 16)}<span>Install</span>
-              </button>
-            </div>
-            <div data-role="gh-consent-bar" class="agy-consent-bar hidden">
-              <span data-role="gh-consent-text"></span>
-              <div class="consent-actions">
-                <button type="button" data-role="gh-consent-cancel" class="agy-btn agy-btn-outline">Cancel</button>
-                <button type="button" data-role="gh-consent-confirm" class="agy-btn agy-btn-primary">Confirm Install</button>
+              <div class="manager-card-desc">Clones into <code>~/.gemini/hangar/packages/</code> with <code>--ignore-scripts</code> protection.</div>
+              <div class="sideload-form-slot">
+                <div class="sideload-form">
+                  <input type="text" data-role="github-repo-input" class="ws-input" aria-label="GitHub repository URL or owner/repo" placeholder="owner/repo or https://github.com/…" />
+                  <div class="sideload-actions">
+                    <button type="button" data-role="github-install-btn" class="agy-btn agy-btn-primary has-icon">
+                      ${ns.iconSvg('download', 16)}<span>Install</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div data-role="gh-consent-bar" class="agy-consent-bar hidden">
+                <span data-role="gh-consent-text"></span>
+                <div class="consent-actions">
+                  <button type="button" data-role="gh-consent-cancel" class="agy-btn agy-btn-outline">Cancel</button>
+                  <button type="button" data-role="gh-consent-confirm" class="agy-btn agy-btn-primary">Confirm Install</button>
+                </div>
               </div>
             </div>
           </div>

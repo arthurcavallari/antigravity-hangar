@@ -81,6 +81,35 @@
     const s = String(raw || '').trim();
     return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : '';
   };
+  ns.formatHomepageLink = (rawHomepage, fallbackRepoUrl = '') => {
+    const hasExplicit = rawHomepage !== undefined && rawHomepage !== null && String(rawHomepage).trim() !== '';
+    const href = hasExplicit
+      ? ns.sanitizeHttpsUrl(rawHomepage)
+      : ns.sanitizeHttpsUrl(fallbackRepoUrl);
+    if (!href) return null;
+    try {
+      const UrlCtor = typeof URL === 'function' ? URL : window?.URL;
+      let host = '';
+      if (typeof UrlCtor === 'function') {
+        host = new UrlCtor(href).hostname.toLowerCase();
+      } else {
+        const m = href
+          .replace(/\\/g, '/')
+          .match(/^https:\/\/(?:[^@/?#]*@)?(\[[^\]]+\]|[^:/?#]+)(?::\d+)?(?:[/?#]|$)/i);
+        if (!m || !m[1]) return null;
+        host = m[1].toLowerCase();
+      }
+      if (host === 'github.com' || host.endsWith('.github.com')) {
+        return { href, label: 'GitHub', title: 'View on GitHub' };
+      }
+      if (host === 'gitlab.com' || host.endsWith('.gitlab.com')) {
+        return { href, label: 'GitLab', title: 'View on GitLab' };
+      }
+      return { href, label: 'Website', title: 'Open project website' };
+    } catch {
+      return null;
+    }
+  };
   ns.resolveSidecarAssetUrl = (raw = '') => {
     const s = String(raw || '').trim();
     if (!s) return '';
@@ -314,7 +343,11 @@
           document.getElementById?.('extensions-toggle-btn')?.click?.();
         }
       }
-      document.querySelector?.(`[data-subtab="${subTab}"]`)?.click?.();
+      if (typeof storeView?._switchSubTab === 'function') {
+        storeView._switchSubTab(subTab);
+      } else {
+        document.querySelector?.(`[data-subtab="${subTab}"]`)?.click?.();
+      }
       const activePane = storeView?.querySelector?.(`[data-role="pane-${subTab}"]`);
       const queryRoot = typeof activePane?.querySelector === 'function'
         ? activePane

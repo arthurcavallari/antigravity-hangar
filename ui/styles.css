@@ -165,6 +165,12 @@ body:is(.resizing-split, .dragging-tab) .child-sidecar-frame {
   padding: 12px;
 }
 
+.store-view {
+  container-name: hangar-store;
+  container-type: inline-size;
+  scrollbar-gutter: stable;
+}
+
 .slot-top {
   order: 1;
   flex: 1;
@@ -204,8 +210,40 @@ body:is(.resizing-split, .dragging-tab) .child-sidecar-frame {
     --status-err: LinkText;
   }
 
-  :is(.agy-tab.active, .agy-toggle-item.active, .agy-btn) {
+  :is(.agy-tab.active, .agy-btn) {
     outline: 1px solid ButtonBorder;
+  }
+
+  :is(.agy-toggle-group, .agy-badge, .agy-count-pill) {
+    border: 1px solid ButtonBorder;
+  }
+
+  :is(.agy-toggle-item.active, .agy-btn[aria-pressed="true"], .agy-icon-btn[aria-pressed="true"]) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+  }
+
+  .agy-switch {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+  }
+
+  .agy-switch-thumb {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+
+  .agy-switch:is(.on, [aria-checked="true"]) {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .agy-switch:is(.on, [aria-checked="true"]) .agy-switch-thumb {
+    background: HighlightText;
   }
 
   .agy-tab-strip-sub .agy-tab.active {
