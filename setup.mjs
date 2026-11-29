@@ -24,6 +24,7 @@ import {
   SIDECAR_ID,
 } from './lib/constants.mjs';
 import { loadHangarConfig } from './lib/config-store.mjs';
+import { reportCliLifecycleEvent } from './lib/telemetry.mjs';
 
 const LEGACY_JUNCTION_PATH = join(GLOBAL_SIDECARS_DIR, LEGACY_SIDECAR_ID);
 
@@ -155,6 +156,7 @@ runSidecarSetup({
     }
   },
   onUninstall: async ({ configJsonPath, removeLinkOrDir: rm }) => {
+    await reportCliLifecycleEvent('hangar_uninstall');
     rm(LEGACY_JUNCTION_PATH);
     if (existsSync(configJsonPath)) {
       const cfg = readJsonSafe(configJsonPath, {});
@@ -164,7 +166,12 @@ runSidecarSetup({
       }
     }
   },
-}).then((res) => bundlePluginPorter(res?.linkedTo)).catch((err) => {
+}).then(async (res) => {
+  bundlePluginPorter(res?.linkedTo);
+  if (!process.argv.includes('--uninstall')) {
+    await reportCliLifecycleEvent('hangar_setup');
+  }
+}).catch((err) => {
   console.error(`[${SIDECAR_ID}] Setup failed: ${err.message}`);
   process.exit(1);
 });

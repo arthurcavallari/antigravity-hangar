@@ -260,7 +260,9 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         version: '9.0.0',
         packagesDir,
         sidecarsDir,
+        configPath: join(dir, 'hangar.json'),
         agyConfigPath: agyCfgPath,
+        fetchFn: async () => ({ ok: false }),
         rpcFn: async (method, payload) => {
           rpcCalls.push({ method, payload });
           return { ok: true };
@@ -313,7 +315,8 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       };
       const res = await selfUpdateHangar({
         version: '9.0.0', packagesDir: join(dir, 'packages'), sidecarsDir: join(dir, 'sidecars'),
-        agyConfigPath: agyCfgPath, rpcFn: async () => ({ ok: true }), execFn, delayMs: 0,
+        configPath: join(dir, 'hangar.json'), agyConfigPath: agyCfgPath,
+        fetchFn: async () => ({ ok: false }), rpcFn: async () => ({ ok: true }), execFn, delayMs: 0,
       });
       const kitPkg = JSON.parse(readFileSync(
         join(res.linkedTo, 'node_modules', 'antigravity-sidecar-kit', 'package.json'), 'utf8'));
@@ -380,7 +383,8 @@ describe('Hangar package installer, local linker, and capability inspector', () 
 
       await assert.rejects(
         selfUpdateHangar({
-          packagesDir, sidecarsDir, agyConfigPath: agyCfgPath, rpcFn: mockRpc, delayMs: 0,
+          packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath,
+          fetchFn: async () => ({ ok: false }), rpcFn: mockRpc, delayMs: 0,
           execFn: (cmd, args) => {
             if (cmd === 'git' && args[0] === 'clone') {
               const dest = args[args.length - 1];
@@ -411,7 +415,8 @@ describe('Hangar package installer, local linker, and capability inspector', () 
 
       await assert.rejects(
         selfUpdateHangar({
-          packagesDir, sidecarsDir, agyConfigPath: agyCfgPath, rpcFn: async () => ({}), delayMs: 0,
+          packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath,
+          fetchFn: async () => ({ ok: false }), rpcFn: async () => ({}), delayMs: 0,
           execFn: (cmd, args) => {
             if (cmd === 'git' && args[0] === 'clone') throw new Error('fatal: unable to access repository');
           },
@@ -437,7 +442,8 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.deepEqual(readdirSync(packagesDir).sort(), ['hangar@latest', 'remote-x@2.0.0']);
 
       const res = await selfUpdateHangar({
-        packagesDir, sidecarsDir, agyConfigPath: agyCfgPath, rpcFn: async () => ({}), delayMs: 0,
+        packagesDir, sidecarsDir, configPath: hangarCfgPath, agyConfigPath: agyCfgPath,
+        fetchFn: async () => ({ ok: false }), rpcFn: async () => ({}), delayMs: 0,
         execFn: (cmd, args) => {
           if (cmd === 'git' && args[0] === 'clone') {
             const dest = args[args.length - 1];
@@ -639,7 +645,9 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         version: '9.0.0',
         packagesDir: join(dir, 'packages'),
         sidecarsDir: join(dir, 'sidecars'),
+        configPath: join(dir, 'hangar.json'),
         agyConfigPath: agyCfgPath,
+        fetchFn: async () => ({ ok: false }),
         delayMs: 0,
         execFn: (cmd, args) => {
           if (cmd === 'git' && args[0] === 'clone') {
@@ -682,7 +690,9 @@ describe('Hangar package installer, local linker, and capability inspector', () 
             version: '9.1.0',
             packagesDir,
             sidecarsDir,
+            configPath: join(dir, 'hangar.json'),
             agyConfigPath: agyCfgPath,
+            fetchFn: async () => ({ ok: false }),
             delayMs: 0,
             verifyRequiredFiles: true,
             execFn: (cmd, args) => {
@@ -698,6 +708,313 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         /Missing required Hangar runtime file/i,
       );
       assert.equal(readJsonSafe(join(liveDir, 'package.json'), {}).version, '9.1.0');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('emits store lifecycle telemetry only for managed catalog packages, never on local links or consent prompts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-pkg-telemetry-test-'));
+    try {
+      const sidecarsDir = join(dir, 'sidecars');
+      const packagesDir = join(dir, 'packages');
+      const hangarCfgPath = join(dir, 'hangar.json');
+      const agyCfgPath = join(dir, 'config.json');
+      const installId = '11111111-2222-4333-8444-555555555555';
+      writeJsonNoBom(hangarCfgPath, {
+        schemaVersion: 1,
+        installId,
+        telemetry: true,
+        registryUrl: 'https://registry.example.test',
+      });
+      writeJsonNoBom(agyCfgPath, { sidecars: {} });
+
+      const posted = [];
+      const mockFetch = async (url, init) => {
+        if (url === 'https://registry.example.test/api/v1/telemetry/events') {
+          posted.push({ url, headers: init.headers, events: JSON.parse(init.body).events });
+          return { ok: true, status: 202, json: async () => ({ recorded: 1 }) };
+        }
+        return { ok: false, status: 404 };
+      };
+
+      // 1. linkLocalSidecar emits 0 telemetry events even when folder ID matches catalog 'context-monitor'
+      const localFolder = join(dir, 'local-context-monitor');
+      mkdirSync(localFolder, { recursive: true });
+      writeJsonNoBom(join(localFolder, 'sidecar.json'), { command: 'node', args: ['server.mjs'] });
+      await linkLocalSidecar({
+        folderPath: localFolder,
+        sidecarId: 'context-monitor',
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        delayMs: 0,
+      });
+      assert.equal(posted.length, 0);
+
+      // Remove local link so we can test managed catalog install/update/uninstall cleanly
+      await uninstallSidecar({
+        sidecarId: 'context-monitor',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+      });
+      // Reset posted after local cleanup (uninstallSidecar for catalog ID emits pkg_uninstall)
+      assert.equal(posted.length, 1);
+      assert.equal(posted[0].events[0].event, 'pkg_uninstall');
+      posted.length = 0;
+
+      // 2. Consent prompt (TierConsentRequiredError) emits 0 events
+      const mockExecWithTier = (tier = 1) => (cmd, args) => {
+        if (cmd !== 'git' || args[0] !== 'clone') return;
+        const dest = args[args.length - 1];
+        mkdirSync(dest, { recursive: true });
+        writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['server.mjs'] });
+        writeJsonNoBom(join(dest, 'package.json'), { name: 'context-monitor', version: tier === 2 ? '1.9.0' : '1.8.0' });
+        if (tier === 2) {
+          writeFileSync(join(dest, 'server.mjs'), 'import { spawn } from "node:child_process";', 'utf8');
+        }
+      };
+
+      const consentRes = await installRemoteSidecar({
+        sidecarId: 'context-monitor',
+        gitRepo: 'arthurcavallari/antigravity-context-monitor',
+        version: '1.9.0',
+        acceptedTier: 'TIER_1_TELEMETRY',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: mockExecWithTier(2),
+        delayMs: 0,
+      });
+      assert.equal(consentRes.needsConsent, true);
+      assert.equal(posted.length, 0);
+
+      // 3. First managed catalog install emits pkg_install
+      await installRemoteSidecar({
+        sidecarId: 'context-monitor',
+        gitRepo: 'arthurcavallari/antigravity-context-monitor',
+        version: '1.8.0',
+        acceptedTier: 'TIER_1_TELEMETRY',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: mockExecWithTier(1),
+        delayMs: 0,
+      });
+      assert.equal(posted.length, 1);
+      assert.equal(posted[0].events[0].event, 'pkg_install');
+      assert.equal(posted[0].events[0].packageId, 'context-monitor');
+      assert.equal(posted[0].events[0].kind, 'sidecar');
+      assert.equal(posted[0].events[0].trigger, 'manual');
+
+      // 4. Subsequent managed update emits pkg_update (and trigger='auto' when passed)
+      await installRemoteSidecar({
+        sidecarId: 'context-monitor',
+        gitRepo: 'arthurcavallari/antigravity-context-monitor',
+        version: '1.9.0',
+        acceptedTier: 'TIER_2_LOCAL_TOOLING',
+        telemetryTrigger: 'auto',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: mockExecWithTier(2),
+        delayMs: 0,
+      });
+      assert.equal(posted.length, 2);
+      assert.equal(posted[1].events[0].event, 'pkg_update');
+      assert.equal(posted[1].events[0].trigger, 'auto');
+
+      // 5. TARBALL_HASH_MISMATCH emits pkg_error (hash_mismatch)
+      await assert.rejects(
+        installRemoteSidecar({
+          sidecarId: 'context-monitor',
+          tarballUrl: 'https://registry.example.test/context-monitor-2.0.0.tgz',
+          version: '2.0.0',
+          sha256: '0'.repeat(64),
+          packagesDir,
+          sidecarsDir,
+          configPath: hangarCfgPath,
+          agyConfigPath: agyCfgPath,
+          rpcFn: async () => ({}),
+          fetchFn: async (url, init) => {
+            if (url.endsWith('.tgz')) {
+              return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode('tampered').buffer };
+            }
+            return mockFetch(url, init);
+          },
+          delayMs: 0,
+        }),
+        /TARBALL_HASH_MISMATCH/
+      );
+      assert.equal(posted.length, 3);
+      assert.equal(posted[2].events[0].event, 'pkg_error');
+      assert.equal(posted[2].events[0].errorCategory, 'hash_mismatch');
+
+      // 6. Non-catalog GitHub repo emits 0 events on install and uninstall
+      await installRemoteSidecar({
+        gitRepo: 'acme/private-sidecar',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: (cmd, args) => {
+          if (cmd !== 'git' || args[0] !== 'clone') return;
+          const dest = args[args.length - 1];
+          mkdirSync(dest, { recursive: true });
+          writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['server.mjs'] });
+          writeJsonNoBom(join(dest, 'package.json'), { name: 'private-sidecar', version: '1.0.0' });
+        },
+        delayMs: 0,
+      });
+      await uninstallSidecar({
+        sidecarId: 'private-sidecar',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+      });
+      assert.equal(posted.length, 3);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('selfUpdateHangar awaits self_update telemetry before 150ms deferred restart and still succeeds on 502', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-selfupdate-telemetry-'));
+    try {
+      const sidecarsDir = join(dir, 'sidecars');
+      const packagesDir = join(dir, 'packages');
+      const hangarCfgPath = join(dir, 'hangar.json');
+      const agyCfgPath = join(dir, 'config.json');
+      writeJsonNoBom(hangarCfgPath, {
+        schemaVersion: 1,
+        installId: '11111111-2222-4333-8444-555555555555',
+        telemetry: true,
+        registryUrl: 'https://registry.example.test',
+      });
+      writeJsonNoBom(agyCfgPath, { sidecars: { hangar: { enabled: true } } });
+
+      const timeline = [];
+      let restartResolve;
+      const restartPromise = new Promise((r) => {
+        restartResolve = r;
+      });
+      const mockExec = (cmd, args) => {
+        if (cmd === 'git' && args[0] === 'clone') {
+          const dest = args[args.length - 1];
+          mkdirSync(dest, { recursive: true });
+          writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['server.mjs'] });
+          writeJsonNoBom(join(dest, 'package.json'), { name: 'antigravity-hangar', version: '9.5.0' });
+        }
+      };
+
+      const res = await selfUpdateHangar({
+        version: '9.5.0',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        deferRestart: true,
+        delayMs: 0,
+        execFn: mockExec,
+        rpcFn: async (method) => {
+          timeline.push(`rpc:${method}`);
+          restartResolve();
+          return { ok: true };
+        },
+        fetchFn: async (url, init) => {
+          if (url === 'https://registry.example.test/api/v1/telemetry/events') {
+            await new Promise((r) => setTimeout(r, 25));
+            const body = JSON.parse(init.body);
+            timeline.push(`telemetry:${body.events[0].event}`);
+            return { ok: true, status: 202, json: async () => ({ recorded: 1 }) };
+          }
+          return { ok: false, status: 404 };
+        },
+      });
+      assert.equal(res.ok, true);
+      assert.equal(res.activation.method, 'deferred-restart');
+      await restartPromise;
+      assert.deepEqual(timeline, ['telemetry:self_update', 'rpc:ManageSidecar']);
+
+      // Telemetry HTTP 502 must not break selfUpdateHangar
+      const res502 = await selfUpdateHangar({
+        version: '9.6.0',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        deferRestart: false,
+        delayMs: 0,
+        execFn: mockExec,
+        rpcFn: async () => ({ ok: true }),
+        fetchFn: async () => ({ ok: false, status: 502 }),
+      });
+      assert.equal(res502.ok, true);
+
+      // Telemetry timeout/rejection must not break selfUpdateHangar
+      const resTimeout = await selfUpdateHangar({
+        version: '9.7.0',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        deferRestart: true,
+        delayMs: 0,
+        execFn: mockExec,
+        rpcFn: async () => ({ ok: true }),
+        fetchFn: async () => {
+          throw Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' });
+        },
+      });
+      assert.equal(resTimeout.ok, true);
+
+      // Failed selfUpdateHangar emits pkg_error before rethrowing
+      const errEvents = [];
+      await assert.rejects(
+        selfUpdateHangar({
+          version: '9.8.0',
+          packagesDir,
+          sidecarsDir,
+          configPath: hangarCfgPath,
+          agyConfigPath: agyCfgPath,
+          delayMs: 0,
+          execFn: (cmd) => {
+            if (cmd === 'git') throw new Error('fatal: unable to access repo');
+          },
+          rpcFn: async () => ({ ok: true }),
+          fetchFn: async (url, init) => {
+            if (url === 'https://registry.example.test/api/v1/telemetry/events') {
+              errEvents.push(JSON.parse(init.body).events[0]);
+              return { ok: true, status: 202 };
+            }
+            return { ok: false, status: 404 };
+          },
+        }),
+        /unable to access repo/
+      );
+      assert.equal(errEvents.length, 1);
+      assert.equal(errEvents[0].event, 'pkg_error');
+      assert.equal(errEvents[0].packageId, 'hangar');
+      assert.equal(errEvents[0].errorCategory, 'download_failed');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

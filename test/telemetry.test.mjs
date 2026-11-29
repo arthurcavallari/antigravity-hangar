@@ -523,6 +523,46 @@ describe('lib/telemetry.mjs client telemetry engine', () => {
       assert.equal(calls[1].body.events[0].packageId, 'hangar');
       assert.equal(calls[1].body.events[0].kind, 'hangar');
       assert.equal(calls[1].body.events[0].trigger, 'cli');
+
+      // 7. Opted-out hangar.json emits 0 events for hangar_uninstall and hangar_setup
+      const optOutCfgPath = join(tmp, 'optout-hangar.json');
+      writeFileSync(optOutCfgPath, JSON.stringify({ ...cfg, telemetry: false }), 'utf8');
+      assert.deepEqual(
+        await reportCliLifecycleEvent('hangar_uninstall', {
+          configPath: optOutCfgPath,
+          env: {},
+          homeDir: tmp,
+          fetchFn: okFetch,
+        }),
+        { sent: false }
+      );
+      assert.deepEqual(
+        await reportCliLifecycleEvent('hangar_setup', {
+          configPath: optOutCfgPath,
+          env: {},
+          homeDir: tmp,
+          fetchFn: okFetch,
+        }),
+        { sent: false }
+      );
+      assert.equal(calls.length, 2);
+
+      // 8. Valid config emits hangar_setup with trigger: 'cli'
+      assert.deepEqual(
+        await reportCliLifecycleEvent('hangar_setup', {
+          configPath: validCfgPath,
+          env: {},
+          platform: 'win32',
+          homeDir: tmp,
+          fetchFn: okFetch,
+        }),
+        { sent: true }
+      );
+      assert.equal(calls.length, 3);
+      assert.equal(calls[2].body.events[0].event, 'hangar_setup');
+      assert.equal(calls[2].body.events[0].packageId, 'hangar');
+      assert.equal(calls[2].body.events[0].kind, 'hangar');
+      assert.equal(calls[2].body.events[0].trigger, 'cli');
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
