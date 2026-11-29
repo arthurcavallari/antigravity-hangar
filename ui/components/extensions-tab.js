@@ -158,133 +158,155 @@
     let shell = paneEl.querySelector('[data-role="settings-shell"]');
     if (!shell) {
       ns.setHtml(paneEl, ns.html`
-        <div data-role="settings-shell">
+        <div data-role="settings-shell" class="settings-shell">
           <div data-role="settings-banner" class="agy-banner hidden" role="status"></div>
-          <div class="agy-card">
-            <div class="agy-card-header">
-              <div class="manager-card-title-group">
-                <div class="manager-card-title-row">
-                  <span class="manager-card-title">Idle Process Hibernation</span>
-                  <span data-role="settings-ttl-badge" class="agy-badge running"></span>
+          <div class="settings-columns">
+            <div class="settings-col-stack">
+              <div class="agy-card">
+                <div class="settings-row">
+                  <div class="manager-card-title-group">
+                    <div class="manager-card-title-row">
+                      <span class="manager-card-title">Idle Process Hibernation</span>
+                      <span data-role="settings-ttl-badge" class="agy-badge running"></span>
+                    </div>
+                    <div class="settings-card-desc">Minutes an inactive project's sidecars stay running before Auto-Sleep stops their Node.js processes.</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="Auto-Sleep idle timeout presets">
+                    <button type="button" data-role="ttl-5" data-ttl="5" class="agy-toggle-item">5m</button>
+                    <button type="button" data-role="ttl-10" data-ttl="10" class="agy-toggle-item">10m</button>
+                    <button type="button" data-role="ttl-30" data-ttl="30" class="agy-toggle-item">30m</button>
+                    <button type="button" data-role="ttl-60" data-ttl="60" class="agy-toggle-item">60m</button>
+                  </agy-toggle-group>
                 </div>
-                <div class="agy-card-meta">Minutes an inactive project's sidecars stay running before Auto-Sleep stops their Node.js processes (1–240 min)</div>
+                <div class="settings-ttl-row">
+                  <span class="settings-sub-desc">Custom timeout (1–240 min)</span>
+                  <div class="settings-ttl-controls">
+                    <input type="number" min="1" max="240" data-role="settings-ttl-input" class="ws-input settings-ttl-input" aria-label="Custom idle timeout in minutes (1 to 240)" placeholder="10" />
+                    <button type="button" data-role="settings-ttl-save" class="agy-btn agy-btn-secondary">Apply</button>
+                  </div>
+                </div>
               </div>
-              <agy-toggle-group class="agy-toggle-group" aria-label="Auto-Sleep idle timeout presets">
-                <button type="button" data-role="ttl-5" data-ttl="5" class="agy-toggle-item">5m</button>
-                <button type="button" data-role="ttl-10" data-ttl="10" class="agy-toggle-item">10m</button>
-                <button type="button" data-role="ttl-30" data-ttl="30" class="agy-toggle-item">30m</button>
-                <button type="button" data-role="ttl-60" data-ttl="60" class="agy-toggle-item">60m</button>
-              </agy-toggle-group>
-            </div>
-            <div class="ws-add-row">
-              <input type="number" min="1" max="240" data-role="settings-ttl-input" class="ws-input" aria-label="Custom idle timeout in minutes (1 to 240)" placeholder="Custom idle timeout in minutes (1–240)…" />
-              <button type="button" data-role="settings-ttl-save" class="agy-btn agy-btn-secondary">Apply</button>
-            </div>
-          </div>
-          <div class="agy-card">
-            <div class="agy-card-header">
-              <div class="manager-card-title-group">
-                <div class="manager-card-title-row">
-                  <span class="manager-card-title">Automatic Updates</span>
+              <div class="agy-card">
+                <div class="settings-row">
+                  <div class="manager-card-title-group">
+                    <div class="manager-card-title-row">
+                      <span class="manager-card-title">Automatic Updates</span>
+                    </div>
+                    <div class="settings-card-desc">Automatically install updates for Hangar and managed extensions when capabilities do not escalate.</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="Automatic Updates">
+                    <button type="button" data-role="auto-update-off" data-value="off" class="agy-toggle-item">Off</button>
+                    <button type="button" data-role="auto-update-on" data-value="on" class="agy-toggle-item">On</button>
+                  </agy-toggle-group>
                 </div>
-                <div class="agy-card-meta">Automatically install updates for Hangar and managed extensions when capabilities do not escalate</div>
               </div>
-              <agy-toggle-group class="agy-toggle-group" aria-label="Automatic Updates">
-                <button type="button" data-role="auto-update-off" data-value="off" class="agy-toggle-item">Off</button>
-                <button type="button" data-role="auto-update-on" data-value="on" class="agy-toggle-item">On</button>
-              </agy-toggle-group>
-            </div>
-          </div>
-          <div class="agy-card">
-            <div class="agy-card-header">
-              <div class="manager-card-title-group">
-                <div class="manager-card-title-row">
-                  <span class="manager-card-title">Extensions Entrypoint</span>
+              <div class="agy-card">
+                <div class="settings-row">
+                  <div class="manager-card-title-group">
+                    <div class="manager-card-title-row">
+                      <span class="manager-card-title">Extensions Entrypoint</span>
+                    </div>
+                    <div class="settings-card-desc">Show Extensions as a tab in the tab bar or as a compact icon button on the top-right bar.</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="Extensions Entrypoint">
+                    <button type="button" data-role="ext-mode-tab" data-value="tab" class="agy-toggle-item">Tab Bar</button>
+                    <button type="button" data-role="ext-mode-button" data-value="button" class="agy-toggle-item">Top-Bar Button</button>
+                  </agy-toggle-group>
                 </div>
-                <div class="agy-card-meta">Show Extensions as a tab in the tab bar or as a compact icon button on the top-right bar</div>
               </div>
-              <agy-toggle-group class="agy-toggle-group" aria-label="Extensions Entrypoint">
-                <button type="button" data-role="ext-mode-tab" data-value="tab" class="agy-toggle-item">Tab Bar</button>
-                <button type="button" data-role="ext-mode-button" data-value="button" class="agy-toggle-item">Top-Bar Button</button>
-              </agy-toggle-group>
-            </div>
-          </div>
-          <div class="agy-card">
-            <div class="agy-card-header">
-              <div class="manager-card-title-group">
-                <div class="manager-card-title-row">
-                  <span class="manager-card-title">Interactive Terminal</span>
+              <div class="agy-card">
+                <div class="settings-row settings-row-inline">
+                  <div class="manager-card-title-group">
+                    <div class="manager-card-title-row">
+                      <span class="manager-card-title">Support Hangar Development</span>
+                    </div>
+                    <div class="settings-card-desc">Hangar is free and MIT-licensed. Sponsor maintenance and new Antigravity sidecars on GitHub Sponsors.</div>
+                  </div>
+                  <a
+                    data-role="settings-sponsor-link"
+                    href="https://github.com/sponsors/arthurcavallari"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="agy-btn agy-btn-outline has-icon sponsor-cta-btn"
+                  >
+                    ${ns.iconSvg('favorite', 16)}<span>Sponsor</span>
+                  </a>
                 </div>
-                <div class="agy-card-meta">Show Terminal as a tab in the tab bar or as a compact icon button on the top-right bar</div>
-              </div>
-              <agy-toggle-group class="agy-toggle-group" aria-label="Interactive Terminal entrypoint">
-                <button type="button" data-role="term-mode-tab" data-value="tab" class="agy-toggle-item">Tab Bar</button>
-                <button type="button" data-role="term-mode-button" data-value="button" class="agy-toggle-item">Top-Bar Button</button>
-              </agy-toggle-group>
-            </div>
-            <div class="manager-section-bar">
-              <span class="manager-section-label">Terminal Engine (Native xterm.js iframe or Direct VT100)</span>
-              <agy-toggle-group class="agy-toggle-group" aria-label="Terminal Engine">
-                <button type="button" data-role="engine-jetbox" data-value="jetbox" class="agy-toggle-item">Native (Jetbox)</button>
-                <button type="button" data-role="engine-direct" data-value="direct" class="agy-toggle-item">Direct VT100</button>
-              </agy-toggle-group>
-            </div>
-            <div class="manager-section-bar">
-              <span class="manager-section-label">External Workspace Terminals (Tabs opened outside Hangar)</span>
-              <agy-toggle-group class="agy-toggle-group" aria-label="External Workspace Terminals">
-                <button type="button" data-role="ext-terms-show" data-value="show" class="agy-toggle-item">Show External</button>
-                <button type="button" data-role="ext-terms-hide" data-value="hide" class="agy-toggle-item">Hangar Only</button>
-              </agy-toggle-group>
-            </div>
-            <div class="manager-section-bar">
-              <span class="manager-section-label">Hangar Terminals in Antigravity (Visibility in Antigravity's native Terminal panel)</span>
-              <agy-toggle-group class="agy-toggle-group" aria-label="Hangar Terminals in Antigravity">
-                <button type="button" data-role="hangar-terms-hide" data-value="hide" class="agy-toggle-item">Hidden</button>
-                <button type="button" data-role="hangar-terms-show" data-value="show" class="agy-toggle-item">Shared</button>
-              </agy-toggle-group>
-            </div>
-          </div>
-          <div class="agy-card">
-            <div class="agy-card-header">
-              <div class="manager-card-title-group">
-                <div class="manager-card-title-row">
-                  <span class="manager-card-title">Side Questions</span>
-                </div>
-                <div class="agy-card-meta">Configure how Hangar syncs and isolates Side Question threads with Antigravity</div>
               </div>
             </div>
-            <div class="manager-section-bar">
-              <span class="manager-section-label">External Side Questions (Threads opened in Antigravity via /btw or Aux Pane)</span>
-              <agy-toggle-group class="agy-toggle-group" aria-label="External Side Questions">
-                <button type="button" data-role="ext-sq-show" data-value="show" class="agy-toggle-item">Show External</button>
-                <button type="button" data-role="ext-sq-hide" data-value="hide" class="agy-toggle-item">Hangar Only</button>
-              </agy-toggle-group>
-            </div>
-            <div class="manager-section-bar">
-              <span class="manager-section-label">Hangar Side Questions in Antigravity (Hidden starts standalone threads without main-chat history)</span>
-              <agy-toggle-group class="agy-toggle-group" aria-label="Hangar Side Questions in Antigravity">
-                <button type="button" data-role="hangar-sq-show" data-value="show" class="agy-toggle-item">Shared</button>
-                <button type="button" data-role="hangar-sq-hide" data-value="hide" class="agy-toggle-item">Hidden</button>
-              </agy-toggle-group>
-            </div>
-          </div>
-          <div class="agy-card">
-            <div class="agy-card-header">
-              <div class="manager-card-title-group">
-                <div class="manager-card-title-row">
-                  <span class="manager-card-title">Support Hangar Development</span>
+            <div class="settings-col-stack">
+              <div class="agy-card">
+                <div class="settings-row">
+                  <div class="manager-card-title-group">
+                    <div class="manager-card-title-row">
+                      <span class="manager-card-title">Interactive Terminal</span>
+                    </div>
+                    <div class="settings-card-desc">Show Terminal as a tab in the tab bar or as a compact icon button on the top-right bar.</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="Interactive Terminal entrypoint">
+                    <button type="button" data-role="term-mode-tab" data-value="tab" class="agy-toggle-item">Tab Bar</button>
+                    <button type="button" data-role="term-mode-button" data-value="button" class="agy-toggle-item">Top-Bar Button</button>
+                  </agy-toggle-group>
                 </div>
-                <div class="agy-card-meta">Hangar is free and MIT-licensed. Sponsor maintenance and new Antigravity sidecars on GitHub Sponsors.</div>
+                <div class="settings-subrow">
+                  <div class="settings-sub-copy">
+                    <div class="settings-sub-title">Terminal Engine</div>
+                    <div class="settings-sub-desc">Native xterm.js iframe or Direct VT100 renderer</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="Terminal Engine">
+                    <button type="button" data-role="engine-jetbox" data-value="jetbox" class="agy-toggle-item">Native (Jetbox)</button>
+                    <button type="button" data-role="engine-direct" data-value="direct" class="agy-toggle-item">Direct VT100</button>
+                  </agy-toggle-group>
+                </div>
+                <div class="settings-subrow">
+                  <div class="settings-sub-copy">
+                    <div class="settings-sub-title">External Workspace Terminals</div>
+                    <div class="settings-sub-desc">Tabs opened outside Hangar</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="External Workspace Terminals">
+                    <button type="button" data-role="ext-terms-show" data-value="show" class="agy-toggle-item">Show External</button>
+                    <button type="button" data-role="ext-terms-hide" data-value="hide" class="agy-toggle-item">Hangar Only</button>
+                  </agy-toggle-group>
+                </div>
+                <div class="settings-subrow">
+                  <div class="settings-sub-copy">
+                    <div class="settings-sub-title">Hangar Terminals in Antigravity</div>
+                    <div class="settings-sub-desc">Visibility in Antigravity's native Terminal panel</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="Hangar Terminals in Antigravity">
+                    <button type="button" data-role="hangar-terms-hide" data-value="hide" class="agy-toggle-item">Hidden</button>
+                    <button type="button" data-role="hangar-terms-show" data-value="show" class="agy-toggle-item">Shared</button>
+                  </agy-toggle-group>
+                </div>
               </div>
-              <a
-                data-role="settings-sponsor-link"
-                href="https://github.com/sponsors/arthurcavallari"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="agy-btn agy-btn-outline has-icon sponsor-cta-btn"
-              >
-                ${ns.iconSvg('favorite', 16)}<span>Sponsor</span>
-              </a>
+              <div class="agy-card">
+                <div class="settings-card-head">
+                  <div class="manager-card-title-row">
+                    <span class="manager-card-title">Side Questions</span>
+                  </div>
+                  <div class="settings-card-desc">Configure how Hangar syncs and isolates Side Question threads with Antigravity.</div>
+                </div>
+                <div class="settings-subrow">
+                  <div class="settings-sub-copy">
+                    <div class="settings-sub-title">External Side Questions</div>
+                    <div class="settings-sub-desc">Threads opened in Antigravity via /btw or Aux Pane</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="External Side Questions">
+                    <button type="button" data-role="ext-sq-show" data-value="show" class="agy-toggle-item">Show External</button>
+                    <button type="button" data-role="ext-sq-hide" data-value="hide" class="agy-toggle-item">Hangar Only</button>
+                  </agy-toggle-group>
+                </div>
+                <div class="settings-subrow">
+                  <div class="settings-sub-copy">
+                    <div class="settings-sub-title">Hangar Side Questions in Antigravity</div>
+                    <div class="settings-sub-desc">Hidden starts standalone threads without main-chat history</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="Hangar Side Questions in Antigravity">
+                    <button type="button" data-role="hangar-sq-show" data-value="show" class="agy-toggle-item">Shared</button>
+                    <button type="button" data-role="hangar-sq-hide" data-value="hide" class="agy-toggle-item">Hidden</button>
+                  </agy-toggle-group>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -312,6 +334,7 @@
           return;
         }
         const val = Math.min(240, raw);
+        if (ttlInput) ttlInput.value = String(val);
         applyUpdate({ hibernateAfterIdleMinutes: val }, `Updated Auto-Sleep idle timeout to ${val}m.`);
       };
       ttlInput?.addEventListener('keydown', (e) => e.key === 'Enter' && commitTtl());
@@ -385,7 +408,7 @@
     let shell = storeViewEl.querySelector('[data-role="store-shell"]');
     if (!shell) {
       ns.setHtml(storeViewEl, ns.html`
-        <div data-role="store-shell">
+        <div data-role="store-shell" class="store-shell">
           <div data-role="hangar-update-banner" class="agy-banner update hidden">
             <div class="hangar-update-info">
               ${ns.iconSvg('bolt', 16)}
@@ -396,45 +419,46 @@
             </button>
           </div>
           <div data-role="hangar-update-error" class="agy-banner is-error hidden" role="alert"></div>
-          <div class="store-header">
-            <div>
-              <div class="store-title">
-                <span>UI Extensions</span>
-                <span data-role="total-count" class="agy-count-pill"></span>
-                <span data-role="active-ws-pill" class="agy-count-pill"></span>
-                <span data-role="hangar-ver-pill" class="agy-count-pill hidden"></span>
-              </div>
-              <div class="store-subtitle">Manage workspace scopes, discover sidecars and plugins, or link local folders</div>
+          <div class="store-header store-main-header">
+            <div class="store-header-top store-title">
+              <span>UI Extensions</span>
+              <span data-role="total-count" class="agy-count-pill"></span>
             </div>
-            <div class="store-header-right">
-              <agy-toggle-group data-role="subtab-group" class="agy-toggle-group" role="tablist" aria-label="Extensions views">
+            <div class="store-header-meta">
+              <span data-role="running-count" class="agy-badge running"></span>
+              <span data-role="active-ws-pill" class="agy-count-pill store-ws-pill"></span>
+              <span data-role="hangar-ver-pill" class="agy-count-pill store-ver-pill hidden"></span>
+            </div>
+            <div class="store-header-nav">
+              <div class="store-header-utils">
+                <button type="button" data-role="check-updates-btn" class="agy-icon-btn" title="Check for updates" aria-label="Check for updates">
+                  ${ns.iconSvg('refresh', 16)}
+                </button>
+                <a
+                  data-role="sponsor-header-link"
+                  href="https://github.com/sponsors/arthurcavallari"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="agy-icon-btn sponsor-link-btn"
+                  title="Sponsor Hangar development"
+                  aria-label="Sponsor Hangar development"
+                >
+                  ${ns.iconSvg('favorite', 16)}
+                </a>
+                <button type="button" data-role="settings-btn" class="agy-icon-btn" title="Hangar settings" aria-label="Hangar settings" aria-pressed="false">
+                  ${ns.iconSvg('settings', 16)}
+                </button>
+              </div>
+              <agy-toggle-group data-role="subtab-group" class="agy-toggle-group store-subtab-group" role="tablist" aria-label="Extensions views">
                 <button type="button" data-subtab="installed" class="agy-toggle-item">Installed</button>
                 <button type="button" data-subtab="discover" class="agy-toggle-item">Discover</button>
                 <button type="button" data-subtab="sideload" class="agy-toggle-item">Sideload</button>
               </agy-toggle-group>
-              <button type="button" data-role="check-updates-btn" class="agy-icon-btn" title="Check for updates" aria-label="Check for updates">
-                ${ns.iconSvg('refresh', 16)}
-              </button>
-              <a
-                data-role="sponsor-header-link"
-                href="https://github.com/sponsors/arthurcavallari"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="agy-icon-btn sponsor-link-btn"
-                title="Sponsor Hangar development"
-                aria-label="Sponsor Hangar development"
-              >
-                ${ns.iconSvg('favorite', 16)}
-              </a>
-              <button type="button" data-role="settings-btn" class="agy-icon-btn" title="Hangar settings" aria-label="Hangar settings" aria-pressed="false">
-                ${ns.iconSvg('settings', 16)}
-              </button>
-              <span data-role="running-count" class="agy-badge running"></span>
             </div>
           </div>
           <div data-role="pane-installed">
             <div data-role="workspace-suggestions" class="workspace-suggestions hidden"></div>
-            <div data-role="installed-sidecars"></div>
+            <div data-role="installed-sidecars" class="catalog-grid"></div>
             <div data-role="installed-plugins" class="hidden"></div>
           </div>
           <div data-role="pane-discover" class="hidden"></div>

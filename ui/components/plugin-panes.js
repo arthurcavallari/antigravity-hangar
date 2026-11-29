@@ -127,21 +127,19 @@
     const card = Object.assign(document.createElement('div'), { className: 'agy-card' });
     card.dataset.pluginDir = dir;
     ns.setHtml(card, ns.html`
-      <div class="agy-card-header">
-        <div class="manager-card-title-group">
-          <div class="manager-card-title-row">
-            <span data-role="title" class="manager-card-title"></span>
-            <span data-role="badges" class="badge-group"></span>
-          </div>
-          <div class="agy-card-meta">${ns.iconSvg('extension', 13)}<span data-role="meta"></span></div>
+      <div class="agy-card-header manager-card-top">
+        <div class="manager-card-heading">
+          <span data-role="title" class="manager-card-title"></span>
         </div>
         <div class="agy-card-actions">
-          <button type="button" data-role="update-btn" class="agy-btn agy-btn-primary has-icon hidden"></button>
+          <button type="button" data-role="update-btn" class="agy-btn agy-btn-xs agy-btn-primary has-icon hidden"></button>
           <button type="button" data-role="uninstall-btn" class="agy-icon-btn hidden" title="Uninstall plugin" aria-label="Uninstall plugin">
             ${ns.iconSvg('delete', 16)}
           </button>
         </div>
       </div>
+      <div data-role="badges" class="badge-group plugin-card-badges"></div>
+      <div class="manager-card-meta-line"><span data-role="meta"></span></div>
       <div data-role="restart-note" class="agy-banner hidden">Installed. Restart Antigravity to load it.</div>
       <div data-role="incomplete-note" class="agy-banner is-error hidden" role="alert">The last install or update didn't finish, so Antigravity can't load this plugin. Uninstall it, then install it again.</div>
       <div data-role="update-error" class="agy-banner is-error hidden" role="alert"></div>
@@ -242,7 +240,9 @@
     ]);
     if (card.dataset.sig !== sig) {
       card.dataset.sig = sig;
-      card.querySelector('[data-role="title"]').textContent = displayTitle;
+      const titleEl = card.querySelector('[data-role="title"]');
+      titleEl.textContent = displayTitle;
+      titleEl.title = displayTitle;
       ns.setHtml(card.querySelector('[data-role="badges"]'), ns.rawHtml([
         ns.pluginBadgesHtml({ ...p, showKind: false }),
         tier ? `<span class="agy-badge ${ns.escHtml(tier.state)}">${ns.iconSvg('shield', 11)}<span>${ns.escHtml(tier.shortLabel)}</span></span>` : '',
@@ -291,7 +291,7 @@
             <div class="store-subtitle">Skills, agents, rules, hooks and MCP servers for the agent. Plugins have no panel, so they don't get a tab.</div>
           </div>
         </div>
-        <div data-role="plugin-list"></div>
+        <div data-role="plugin-list" class="catalog-grid"></div>
       `);
       listEl = sectionEl.querySelector('[data-role="plugin-list"]');
     }

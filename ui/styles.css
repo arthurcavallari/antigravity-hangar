@@ -165,6 +165,12 @@ body:is(.resizing-split, .dragging-tab) .child-sidecar-frame {
   padding: 12px;
 }
 
+.store-view {
+  container-name: hangar-store;
+  container-type: inline-size;
+  scrollbar-gutter: stable;
+}
+
 .slot-top {
   order: 1;
   flex: 1;
