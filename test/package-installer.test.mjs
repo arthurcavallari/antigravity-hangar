@@ -87,6 +87,52 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       const infoSdk = inspectSidecarDirectory(t1Dir);
       assert.equal(infoSdk.dependenciesCount, 1);
       assert.equal(infoSdk.externalDependencies, 0);
+
+      // 5. Native binary sidecar with sandbox.allowed_rpcs StartCascade escalates to TIER_3_AGENT_CONTROL; read-only binary stays TIER_2_LOCAL_TOOLING
+      const binCtlDir = join(dir, 'native-ctl');
+      mkdirSync(binCtlDir, { recursive: true });
+      writeJsonNoBom(join(binCtlDir, 'sidecar.json'), {
+        command: './bin/ctl-daemon',
+        sandbox: { allowed_rpcs: ['GetUserStatus', 'StartCascade'] },
+      });
+      assert.equal(inspectSidecarDirectory(binCtlDir).capabilityTier, 'TIER_3_AGENT_CONTROL');
+
+      const binRoDir = join(dir, 'native-ro');
+      mkdirSync(binRoDir, { recursive: true });
+      writeJsonNoBom(join(binRoDir, 'sidecar.json'), {
+        command: './bin/ro-daemon',
+        sandbox: { allowed_rpcs: ['GetUserStatus'] },
+      });
+      assert.equal(inspectSidecarDirectory(binRoDir).capabilityTier, 'TIER_2_LOCAL_TOOLING');
+
+      // 6. TypeScript/HTML runtime invoking 2.35.2 CreateConversation URL template literal escalates to TIER_3_AGENT_CONTROL
+      const tsCtlDir = join(dir, 'ts-ctl');
+      mkdirSync(tsCtlDir, { recursive: true });
+      writeJsonNoBom(join(tsCtlDir, 'sidecar.json'), { command: 'node', args: ['server.mts'] });
+      writeFileSync(
+        join(tsCtlDir, 'server.mts'),
+        'await fetch(`http://${addr}/product.v1.ConversationService/CreateConversation`, { method: "POST" });\n',
+        'utf8'
+      );
+      assert.equal(inspectSidecarDirectory(tsCtlDir).capabilityTier, 'TIER_3_AGENT_CONTROL');
+
+      // 7. camelCase agentPermissions.accessGrants or builtin: "schedule" escalates to TIER_3_AGENT_CONTROL
+      const camelCtlDir = join(dir, 'camel-ctl');
+      mkdirSync(camelCtlDir, { recursive: true });
+      writeJsonNoBom(join(camelCtlDir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        agentPermissions: { accessGrants: ['command(git status)'] },
+      });
+      assert.equal(inspectSidecarDirectory(camelCtlDir).capabilityTier, 'TIER_3_AGENT_CONTROL');
+
+      const schedDir = join(dir, 'sched-ctl');
+      mkdirSync(schedDir, { recursive: true });
+      writeJsonNoBom(join(schedDir, 'sidecar.json'), {
+        builtin: 'schedule',
+        args: ['0 9 * * *', 'Check PRs'],
+      });
+      assert.equal(inspectSidecarDirectory(schedDir).capabilityTier, 'TIER_3_AGENT_CONTROL');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
