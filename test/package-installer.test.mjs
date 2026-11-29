@@ -753,7 +753,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       });
       assert.equal(posted.length, 0);
 
-      // Remove local link so we can test managed catalog install/update/uninstall cleanly
+      // Uninstalling a local link must emit 0 events even when ID matches catalog 'context-monitor'
       await uninstallSidecar({
         sidecarId: 'context-monitor',
         packagesDir,
@@ -763,10 +763,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         rpcFn: async () => ({}),
         fetchFn: mockFetch,
       });
-      // Reset posted after local cleanup (uninstallSidecar for catalog ID emits pkg_uninstall)
-      assert.equal(posted.length, 1);
-      assert.equal(posted[0].events[0].event, 'pkg_uninstall');
-      posted.length = 0;
+      assert.equal(posted.length, 0);
 
       // 2. Consent prompt (TierConsentRequiredError) emits 0 events
       const mockExecWithTier = (tier = 1) => (cmd, args) => {
@@ -864,7 +861,21 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.equal(posted[2].events[0].event, 'pkg_error');
       assert.equal(posted[2].events[0].errorCategory, 'hash_mismatch');
 
-      // 6. Non-catalog GitHub repo emits 0 events on install and uninstall
+      // 6. Uninstalling the managed catalog 'context-monitor' emits pkg_uninstall
+      await uninstallSidecar({
+        sidecarId: 'context-monitor',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+      });
+      assert.equal(posted.length, 4);
+      assert.equal(posted[3].events[0].event, 'pkg_uninstall');
+      assert.equal(posted[3].events[0].packageId, 'context-monitor');
+
+      // 7. Non-catalog GitHub repo emits 0 events on install and uninstall
       await installRemoteSidecar({
         gitRepo: 'acme/private-sidecar',
         packagesDir,
@@ -891,7 +902,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         rpcFn: async () => ({}),
         fetchFn: mockFetch,
       });
-      assert.equal(posted.length, 3);
+      assert.equal(posted.length, 4);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
