@@ -343,7 +343,11 @@
           document.getElementById?.('extensions-toggle-btn')?.click?.();
         }
       }
-      document.querySelector?.(`[data-subtab="${subTab}"]`)?.click?.();
+      if (typeof storeView?._switchSubTab === 'function') {
+        storeView._switchSubTab(subTab);
+      } else {
+        document.querySelector?.(`[data-subtab="${subTab}"]`)?.click?.();
+      }
       const activePane = storeView?.querySelector?.(`[data-role="pane-${subTab}"]`);
       const queryRoot = typeof activePane?.querySelector === 'function'
         ? activePane

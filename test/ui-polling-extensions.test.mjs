@@ -671,7 +671,101 @@ describe('Hangar Extensions tab and Settings pane', () => {
     );
 
     const reg = JSON.parse(readFileSync(join(UI_DIR, '..', 'registry.json'), 'utf8'));
-    const cm = reg.packages.find((p) => p.id === 'context-monitor');
-    assert.equal(cm?.homepage, 'https://github.com/arthurcavallari/antigravity-context-monitor#readme');
+    assert.equal(
+       reg.packages.find((p) => p.id === 'context-monitor')?.homepage,
+      'https://github.com/arthurcavallari/antigravity-context-monitor#readme',
+    );
+  });
+
+  it('keeps Sideload subgrid slots, compact Sleep label, tabpanel aria-controls, and idempotent hangar-navigate settings switching intact', () => {
+    const { window, document, CustomEvent, HTMLElement, DocumentFragment, Node } = parseHTML(
+      '<!DOCTYPE html><html><body><section id="store-view"></section></body></html>',
+    );
+    window.location = { origin: 'http://127.0.0.1:51000', search: '' };
+    const CSS = { escape: (s) => String(s) };
+    window.CSS = CSS;
+    const ctx = vm.createContext({ window, document, CustomEvent, HTMLElement, DocumentFragment, Node, CSS, URL });
+    vm.runInContext(buildAgyUiJs('all'), ctx, { filename: 'ui.js' });
+    for (const rel of [
+      'core.js',
+      'components/plugin-panes.js',
+      'components/marketplace-panes.js',
+      'components/installed-pane.js',
+      'components/extensions-tab.js',
+    ]) {
+      vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
+    }
+
+    const storeViewEl = document.getElementById('store-view');
+    const seenSubTabs = [];
+    window.Hangar.renderExtensionsTab({
+      storeViewEl,
+      sidecars: [
+        {
+          sidecarId: 'notes',
+          displayName: 'Notes',
+          statusBadge: 'HIBERNATED',
+          isRunning: false,
+          isErrored: false,
+          scope: 'project',
+          workspaces: ['*hub*'],
+          autoHibernate: true,
+          autoHibernateLocked: false,
+          installedVersion: '1.0.0',
+          source: 'local',
+        },
+      ],
+      registryPackages: [],
+      onSubTabChange: (sub) => seenSubTabs.push(sub),
+    });
+
+    // 1. Compact Sleep / Auto-Sleep responsive spans on hibernate-btn
+    const hibBtn = storeViewEl.querySelector('.agy-card[data-sidecar-id="notes"] [data-role="hibernate-btn"]');
+    assert.equal(hibBtn?.querySelector('.label-xs')?.textContent, 'Sleep');
+    assert.equal(hibBtn?.querySelector('.label-sm-up')?.textContent, 'Auto-Sleep');
+
+    // 2. WAI-ARIA tab -> tabpanel linkage on subtab-group
+    for (const sub of ['installed', 'discover', 'sideload']) {
+      const tabBtn = storeViewEl.querySelector(`[data-subtab="${sub}"]`);
+      const paneEl = storeViewEl.querySelector(`[data-role="pane-${sub}"]`);
+      const controlsId = tabBtn?.getAttribute('aria-controls');
+      assert.ok(controlsId, `missing aria-controls on ${sub} subtab`);
+      assert.equal(paneEl?.getAttribute('id'), controlsId);
+      assert.equal(paneEl?.getAttribute('role'), 'tabpanel');
+    }
+
+    // 3. Sideload form-slot structure for subgrid alignment without layout containment on .agy-card
+    storeViewEl.querySelector('[data-subtab="sideload"]').click();
+    const sideloadCards = Array.from(storeViewEl.querySelectorAll('.sideload-grid > .agy-card'));
+    assert.equal(sideloadCards.length, 2);
+    for (const card of sideloadCards) {
+      const slot = card.querySelector(':scope > .sideload-form-slot') || card.children[2];
+      assert.equal(slot?.classList?.contains('sideload-form-slot'), true);
+      assert.ok(slot?.querySelector('.sideload-form'));
+    }
+
+    // 4. handleHangarNavigateMessage activates Settings visibly and idempotently when store-view is already open
+    storeViewEl.querySelector('[data-subtab="installed"]').click();
+    seenSubTabs.length = 0;
+    const navRes1 = window.Hangar.handleHangarNavigateMessage({
+      origin: 'http://127.0.0.1:51000',
+      source: {},
+      data: { type: 'hangar-navigate', targetId: 'hangar', targetTab: 'settings' },
+    });
+    assert.equal(navRes1, true);
+    assert.equal(window.Hangar.getExtensionsSubTab(), 'settings');
+    assert.equal(storeViewEl.querySelector('[data-role="pane-settings"]').classList.contains('hidden'), false);
+    assert.equal(storeViewEl.querySelector('[data-role="pane-installed"]').classList.contains('hidden'), true);
+    assert.equal(storeViewEl.querySelector('[data-role="settings-btn"]').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(seenSubTabs, ['settings']);
+
+    // Second navigate to settings must remain on settings rather than toggling back to installed
+    window.Hangar.handleHangarNavigateMessage({
+      origin: 'http://127.0.0.1:51000',
+      source: {},
+      data: { type: 'hangar-navigate', targetId: 'hangar', targetTab: 'settings' },
+    });
+    assert.equal(window.Hangar.getExtensionsSubTab(), 'settings');
+    assert.equal(storeViewEl.querySelector('[data-role="pane-settings"]').classList.contains('hidden'), false);
   });
 });
