@@ -450,19 +450,19 @@
                 </button>
               </div>
               <agy-toggle-group data-role="subtab-group" class="agy-toggle-group store-subtab-group" role="tablist" aria-label="Extensions views">
-                <button type="button" data-subtab="installed" class="agy-toggle-item">Installed</button>
-                <button type="button" data-subtab="discover" class="agy-toggle-item">Discover</button>
-                <button type="button" data-subtab="sideload" class="agy-toggle-item">Sideload</button>
+                <button type="button" data-subtab="installed" aria-controls="store-pane-installed" class="agy-toggle-item">Installed</button>
+                <button type="button" data-subtab="discover" aria-controls="store-pane-discover" class="agy-toggle-item">Discover</button>
+                <button type="button" data-subtab="sideload" aria-controls="store-pane-sideload" class="agy-toggle-item">Sideload</button>
               </agy-toggle-group>
             </div>
           </div>
-          <div data-role="pane-installed">
+          <div id="store-pane-installed" data-role="pane-installed" role="tabpanel">
             <div data-role="workspace-suggestions" class="workspace-suggestions hidden"></div>
             <div data-role="installed-sidecars" class="catalog-grid"></div>
             <div data-role="installed-plugins" class="hidden"></div>
           </div>
-          <div data-role="pane-discover" class="hidden"></div>
-          <div data-role="pane-sideload" class="hidden"></div>
+          <div id="store-pane-discover" data-role="pane-discover" role="tabpanel" class="hidden"></div>
+          <div id="store-pane-sideload" data-role="pane-sideload" role="tabpanel" class="hidden"></div>
           <div data-role="pane-settings" class="hidden"></div>
         </div>
       `);
@@ -476,6 +476,7 @@
         ns.renderExtensionsTab(curOpts);
         curOpts?.onSubTabChange?.(activeSubTab);
       };
+      storeViewEl._switchSubTab = switchSubTab;
       shell.querySelectorAll('[data-subtab]').forEach((btn) => {
         btn.addEventListener('click', () => switchSubTab(btn.dataset.subtab));
       });

@@ -445,7 +445,10 @@
       if (hibBtn.dataset.sig !== hibSig) {
         hibBtn.dataset.sig = hibSig;
         hibBtn.className = `agy-btn agy-btn-xs has-icon ${sc.autoHibernate ? 'agy-btn-secondary' : 'agy-btn-outline'}`;
-        ns.setHtml(hibBtn, ns.html`${ns.iconSvg('bolt', 16)}<span>Auto-Sleep</span>`);
+        ns.setHtml(
+          hibBtn,
+          ns.html`${ns.iconSvg('bolt', 16)}<span class="label-xs">Sleep</span><span class="label-sm-up">Auto-Sleep</span>`,
+        );
         hibBtn.title = sc.autoHibernateLocked
           ? "A plugin's sidecar starts and stops with its plugin, so it never hibernates"
           : 'Automatically hibernate process when tab is closed or workspace is inactive';

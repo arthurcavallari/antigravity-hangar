@@ -461,15 +461,27 @@ describe('Hangar launch.mjs, AGY shell contrast engine, StateSync routes, and Fi
       compCss,
       /\.store-shell\s+\.agy-card\s*\{[\s\S]*?container-name:\s*hangar-card;[\s\S]*?container-type:\s*inline-size;/,
     );
-    for (const bp of ['580px', '610px', '720px', '860px']) {
+    assert.match(
+      compCss,
+      /\.sideload-form-slot\s*\{[\s\S]*?container-name:\s*hangar-card;[\s\S]*?container-type:\s*inline-size;/,
+    );
+    for (const bp of ['41\\.4em', '43\\.5em', '720px', '860px']) {
       assert.match(compCss, new RegExp(`@container\\s+hangar-store\\s*\\(min-width:\\s*${bp}\\)`));
     }
-    for (const bp of ['370px', '395px', '430px']) {
+    for (const bp of ['18\\.5em', '26\\.5em', '28\\.2em', '30\\.7em']) {
       assert.match(compCss, new RegExp(`@container\\s+hangar-card\\s*\\(min-width:\\s*${bp}\\)`));
     }
     assert.match(
       compCss,
-      /:is\(\.catalog-grid,\s*\.sideload-grid\):has\(\.agy-card\.is-scope-open,\s*\.agy-consent-bar:not\(\.hidden\)\)\s*\{[\s\S]*?align-items:\s*start;/,
+      /\.catalog-grid:has\(\.agy-card\.is-scope-open,\s*\.agy-consent-bar:not\(\.hidden\)\)\s*\{[\s\S]*?align-items:\s*start;/,
+    );
+    assert.match(
+      compCss,
+      /\.sideload-grid\s*>\s*\.agy-card\s*\{[\s\S]*?container-type:\s*normal;[\s\S]*?grid-template-rows:\s*subgrid;/,
+    );
+    assert.match(
+      compCss,
+      /\.sideload-grid\s*>\s*\.agy-card:has\(\.agy-consent-bar:not\(\.hidden\)\)\s*\{[\s\S]*?grid-row:\s*span 4;/,
     );
     assert.match(
       compCss,
@@ -493,11 +505,19 @@ describe('Hangar launch.mjs, AGY shell contrast engine, StateSync routes, and Fi
     );
     assert.match(
       compCss,
-      /\.manager-card-heading\s*\{[\s\S]*?flex:\s*1 1 110px;/,
+      /\.manager-card-heading\s*\{[\s\S]*?flex:\s*1 1 7\.85em;/,
     );
     assert.match(
       compCss,
       /\.manager-card-meta-line > span\s*\{[\s\S]*?flex:\s*1 1 0%;[\s\S]*?min-width:\s*0;/,
+    );
+    assert.match(
+      stylesCss,
+      /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\.agy-switch\s*\{[\s\S]*?border:\s*1px solid ButtonText;[\s\S]*?\.agy-switch-thumb\s*\{[\s\S]*?forced-color-adjust:\s*none;/,
+    );
+    assert.match(
+      stylesCss,
+      /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\.agy-btn\[aria-pressed="true"\][\s\S]*?background:\s*Highlight;[\s\S]*?color:\s*HighlightText;/,
     );
   });
 });

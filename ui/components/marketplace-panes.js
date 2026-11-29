@@ -420,15 +420,17 @@
                 <span class="agy-badge running">Development</span>
               </div>
               <div class="manager-card-desc">Creates a live NTFS junction / symlink to a local directory containing <code>sidecar.json</code> and opens it in the tab bar.</div>
-              <div class="sideload-form">
-                <input type="text" data-role="local-path-input" class="ws-input" aria-label="Local sidecar directory path" placeholder="C:/path/to/my-sidecar" />
-                <div class="sideload-actions">
-                  <button type="button" data-role="validate-btn" class="agy-btn agy-btn-outline has-icon">
-                    ${ns.iconSvg('shield', 16)}<span>Validate</span>
-                  </button>
-                  <button type="button" data-role="link-btn" class="agy-btn agy-btn-primary has-icon">
-                    ${ns.iconSvg('link', 16)}<span>Link Folder</span>
-                  </button>
+              <div class="sideload-form-slot">
+                <div class="sideload-form">
+                  <input type="text" data-role="local-path-input" class="ws-input" aria-label="Local sidecar directory path" placeholder="C:/path/to/my-sidecar" />
+                  <div class="sideload-actions">
+                    <button type="button" data-role="validate-btn" class="agy-btn agy-btn-outline has-icon">
+                      ${ns.iconSvg('shield', 16)}<span>Validate</span>
+                    </button>
+                    <button type="button" data-role="link-btn" class="agy-btn agy-btn-primary has-icon">
+                      ${ns.iconSvg('link', 16)}<span>Link Folder</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -440,12 +442,14 @@
                 <span class="agy-badge starting">Git Clone</span>
               </div>
               <div class="manager-card-desc">Clones into <code>~/.gemini/hangar/packages/</code> with <code>--ignore-scripts</code> protection.</div>
-              <div class="sideload-form">
-                <input type="text" data-role="github-repo-input" class="ws-input" aria-label="GitHub repository URL or owner/repo" placeholder="owner/repo or https://github.com/…" />
-                <div class="sideload-actions">
-                  <button type="button" data-role="github-install-btn" class="agy-btn agy-btn-primary has-icon">
-                    ${ns.iconSvg('download', 16)}<span>Install</span>
-                  </button>
+              <div class="sideload-form-slot">
+                <div class="sideload-form">
+                  <input type="text" data-role="github-repo-input" class="ws-input" aria-label="GitHub repository URL or owner/repo" placeholder="owner/repo or https://github.com/…" />
+                  <div class="sideload-actions">
+                    <button type="button" data-role="github-install-btn" class="agy-btn agy-btn-primary has-icon">
+                      ${ns.iconSvg('download', 16)}<span>Install</span>
+                    </button>
+                  </div>
                 </div>
               </div>
               <div data-role="gh-consent-bar" class="agy-consent-bar hidden">
