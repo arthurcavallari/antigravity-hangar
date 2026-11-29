@@ -16,6 +16,7 @@ import { UI_SCRIPTS } from './lib/constants.mjs';
 import { fetchHangarState, manageChildSidecar, serveSidecarIcon } from './lib/state-orchestrator.mjs';
 import { loadHangarConfig, updateSidecarRule, updateHangarLayout } from './lib/config-store.mjs';
 import { promoteTerminalSideChat, renameTerminalSideChat } from './lib/jetbox-sidechat.mjs';
+import { installAsyncSidecarAgentRoutes } from './lib/ls-rpc.mjs';
 import {
   inspectSidecarDirectory,
   installRemoteSidecar,
@@ -36,6 +37,7 @@ const serveAsset = (rel, type) => {
   return () => Object.assign(h(), { headers: { 'Cache-Control': 'no-cache' } });
 };
 const app = new SidecarApp();
+installAsyncSidecarAgentRoutes(app);
 
 app.page('/', serveAsset('index.html', 'text/html; charset=utf-8'));
 app.page('/index.html', serveAsset('index.html', 'text/html; charset=utf-8'));
