@@ -975,7 +975,12 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       });
       assert.equal(res.ok, true);
       assert.equal(res.activation.method, 'deferred-restart');
-      await restartPromise;
+      const keepLoopAlive = setInterval(() => {}, 50);
+      try {
+        await restartPromise;
+      } finally {
+        clearInterval(keepLoopAlive);
+      }
       assert.deepEqual(timeline, ['telemetry:self_update', 'rpc:ManageSidecar']);
 
       // Telemetry HTTP 502 must not break selfUpdateHangar
@@ -1002,7 +1007,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         configPath: hangarCfgPath,
         agyConfigPath: agyCfgPath,
         homeDir: dir,
-        deferRestart: true,
+        deferRestart: false,
         delayMs: 0,
         execFn: mockExec,
         rpcFn: async () => ({ ok: true }),
