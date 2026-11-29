@@ -117,6 +117,7 @@ runSidecarSetup({
     'lib/remote-source.mjs',
     'lib/sidecar-icons.mjs',
     'lib/state-orchestrator.mjs',
+    'lib/telemetry.mjs',
     'lib/terminal-manager.mjs',
     'lib/terminal-uris.mjs',
     'ui/index.html',

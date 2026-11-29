@@ -167,6 +167,7 @@ describe('Hangar launch.mjs, AGY shell contrast engine, StateSync routes, and Fi
       'lib/jetbox-audio.mjs',
       'lib/ls-rpc.mjs',
       'lib/sidecar-icons.mjs',
+      'lib/telemetry.mjs',
       'lib/terminal-uris.mjs',
       'lib/terminal-manager.mjs',
       'ui/app.js',
