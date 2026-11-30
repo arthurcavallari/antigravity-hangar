@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T00:00:00Z",
+  "generatedAt": "2026-11-30T06:05:00Z",
   "hangar": {
     "id": "hangar",
     "name": "Antigravity Hangar",
@@ -59,7 +59,7 @@
         "verified": true
       },
       "funding": "https://github.com/sponsors/arthurcavallari",
-      "latestVersion": "1.0.1",
+      "latestVersion": "1.0.2",
       "pricing": "free",
       "categories": [
         "productivity"
