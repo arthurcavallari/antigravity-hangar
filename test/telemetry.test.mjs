@@ -564,6 +564,20 @@ describe('lib/telemetry.mjs client telemetry engine', () => {
       assert.equal(calls[2].body.events[0].packageId, 'hangar');
       assert.equal(calls[2].body.events[0].kind, 'hangar');
       assert.equal(calls[2].body.events[0].trigger, 'cli');
+
+      // 9. Normalizes /api/v1 and /api/v1/registry.json registryUrl suffixes without duplicating /api/v1/api/v1
+      for (const suffixUrl of [
+        'https://hangar.arthurcavallari.dev/api/v1',
+        'https://hangar.arthurcavallari.dev/api/v1/',
+        'https://hangar.arthurcavallari.dev/api/v1/registry.json',
+      ]) {
+        const resSuffix = await reportTelemetryEvent(
+          { event: 'pkg_install', packageId: 'context-monitor', kind: 'sidecar', version: '1.8.0' },
+          { config: { ...cfg, registryUrl: suffixUrl }, env: {}, homeDir: tmp, fetchFn: okFetch }
+        );
+        assert.deepEqual(resSuffix, { sent: true });
+        assert.equal(calls.at(-1).url, 'https://hangar.arthurcavallari.dev/api/v1/telemetry/events');
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
