@@ -167,6 +167,7 @@ describe('Hangar launch.mjs, AGY shell contrast engine, StateSync routes, and Fi
       'lib/jetbox-audio.mjs',
       'lib/ls-rpc.mjs',
       'lib/sidecar-icons.mjs',
+      'lib/telemetry.mjs',
       'lib/terminal-uris.mjs',
       'lib/terminal-manager.mjs',
       'ui/app.js',
@@ -444,6 +445,73 @@ describe('Hangar launch.mjs, AGY shell contrast engine, StateSync routes, and Fi
     assert.equal(createdEventSources[2].closed, false);
     assert.equal(window.Hangar.isHostHidden(), false);
     assert.equal(deckVisibilityCalls.at(-1), false);
+  });
+
+  it('replaces SidecarApp synchronous /_sidecar/* execFileSync routes with bounded non-blocking async handlers', async () => {
+    const { installAsyncSidecarAgentRoutes } = await import('../lib/ls-rpc.mjs');
+    const apis = new Map();
+    const calls = [];
+    let releaseMeta;
+    const hungMetaPromise = new Promise((r) => {
+      releaseMeta = r;
+    });
+    const fakeSidecarApp = {
+      config: { projectId: 'proj-hangar' },
+      api(path, fn, method = 'POST') {
+        if (!apis.has(path)) apis.set(path, new Map());
+        apis.get(path).set(method.toUpperCase(), fn);
+      },
+      async run() {
+        this.api('/_sidecar/send-message', () => {
+          throw new Error('SidecarApp sync send-message must not execute');
+        });
+        this.api('/_sidecar/new-conversation', () => {
+          throw new Error('SidecarApp sync new-conversation must not execute');
+        });
+        this.api('/_sidecar/get-conversation-metadata', () => {
+          throw new Error('SidecarApp sync get-conversation-metadata must not execute');
+        });
+        return { listening: true };
+      },
+    };
+
+    installAsyncSidecarAgentRoutes(fakeSidecarApp, {
+      runAgentApi: (args, opts) => {
+        calls.push({ args, opts });
+        if (args[0] === 'get-conversation-metadata' && args[1] === '625b6ec7-65a2-4f77-ab5c-c97aabcf5f53') {
+          return hungMetaPromise;
+        }
+        return Promise.resolve({
+          response: { conversationMetadata: { metadata: { projectId: 'proj-resolved-1' } } },
+        });
+      },
+    });
+    await fakeSidecarApp.run();
+
+    const getMeta = apis.get('/_sidecar/get-conversation-metadata').get('POST');
+    assert.deepEqual(await getMeta({ conversationId: '_new' }), {});
+    assert.deepEqual(await getMeta({ conversationId: '--flag' }), {});
+    assert.equal(calls.length, 0);
+
+    let eventLoopTicked = false;
+    const inflight = getMeta({ conversationId: '625b6ec7-65a2-4f77-ab5c-c97aabcf5f53' });
+    await new Promise((r) => setImmediate(() => {
+      eventLoopTicked = true;
+      r();
+    }));
+    assert.equal(eventLoopTicked, true);
+    assert.equal(calls[0].opts.timeoutMs, 3500);
+    releaseMeta({ error: 'Command timed out' });
+    assert.deepEqual(await inflight, { error: 'Command timed out' });
+
+    const okMeta = await getMeta({ conversationId: '28437aa2-d74e-4f16-b905-941ecdd12118' });
+    assert.equal(okMeta.response.conversationMetadata.metadata.projectId, 'proj-resolved-1');
+    await getMeta({ conversationId: '28437aa2-d74e-4f16-b905-941ecdd12118' });
+    assert.equal(calls.filter((c) => c.args[1] === '28437aa2-d74e-4f16-b905-941ecdd12118').length, 1);
+
+    const sendMsg = apis.get('/_sidecar/send-message').get('POST');
+    await sendMsg({ conversationId: '28437aa2-d74e-4f16-b905-941ecdd12118', message: '-hello', title: 'Alert' });
+    assert.deepEqual(calls.at(-1).args, ['send-message', '--title', 'Alert', '--', '28437aa2-d74e-4f16-b905-941ecdd12118', '-hello']);
   });
 
   it('defines @container hangar-store and @container hangar-card responsive layout rules across all Extensions sub-tabs', () => {

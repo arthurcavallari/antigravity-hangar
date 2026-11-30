@@ -187,11 +187,16 @@ antigravity-hangar/
 
 ## 7. Privacy & Anonymous Telemetry Opt-Out
 
-When fetching the online Marketplace catalog from `https://hangar.arthurcavallari.dev/registry.json`, Hangar includes anonymous, non-PII headers (`X-Hangar-Install-Id`, a random ID generated on your machine, plus `X-Hangar-Version`, `X-Hangar-OS`, and `X-Hangar-Sidecars`, the number of configured sidecars) to measure active installs and OS/version compatibility. No workspace paths, repository names, or sidecar identifiers are sent in telemetry.
+When telemetry is enabled, Hangar sends anonymous, non-PII telemetry only to `https://hangar.arthurcavallari.dev`:
 
-To opt out completely, set any of the following. Hangar then sends no telemetry headers, and nothing about your install is recorded:
+- **Catalog Heartbeat Headers (`GET /registry.json`):** Includes `X-Hangar-Install-Id` (a random UUIDv4 generated on your machine), `X-Hangar-Version`, `X-Hangar-OS`, `X-Hangar-IDE-Version`, `X-Hangar-Arch`, `X-Hangar-Node`, `X-Hangar-Sidecars` (count of configured user sidecars), `X-Hangar-Plugins` (count of installed plugins), `X-Hangar-Features` (bitmask of enabled layout/UX features), `X-Hangar-Workspaces` (count of workspace layouts), and `X-Hangar-Catalog-Packages` (sorted CSV of Hangar-managed public catalog sidecar/plugin IDs).
+- **Lifecycle & Install Funnel Events (`POST /api/v1/telemetry/events`):** Records discrete anonymous events (`hangar_setup`, `hangar_uninstall`, `self_update`, `pkg_install`, `pkg_update`, `pkg_uninstall`, and categorized `pkg_error` outcomes) for Hangar itself and public catalog packages.
+
+**Strict Privacy Boundaries:** Package IDs are enforced against a strict public-catalog allowlist. Local sideloads (`linkLocalSidecar`), non-Hangar plugins, private/non-catalog GitHub repositories, workspace paths, prompts, and file contents are **never** sent in headers or events. If `~/.gemini/config/hangar.json` is corrupt or unparseable, telemetry fails closed and emits nothing. GitHub raw fallback fetches (`GITHUB_REGISTRY_URL`) never receive telemetry headers.
+
+To opt out completely, set any of the following. Hangar then sends no telemetry headers or lifecycle events, and nothing about your install is recorded:
 - `"telemetry": false` in `~/.gemini/config/hangar.json`
-- `DO_NOT_TRACK=1` or `HANGAR_TELEMETRY=0` in your environment
+- `DO_NOT_TRACK=1` (or `true`) or `HANGAR_TELEMETRY=0` (or `false`) in your environment
 
 Separately, update checks look up Hangar and the sidecars it installed on npm and GitHub by package name, like any update check. These aren't affected by the opt-out.
 

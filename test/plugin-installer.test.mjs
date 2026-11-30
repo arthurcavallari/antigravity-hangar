@@ -20,6 +20,7 @@ function sandbox() {
   const dir = mkdtempSync(join(tmpdir(), 'hangar-plugin-test-'));
   return {
     dir,
+    homeDir: join(dir, 'home'),
     packagesDir: join(dir, 'packages'),
     pluginsDir: join(dir, 'home', '.gemini', 'config', 'plugins'),
     configPath: join(dir, 'hangar.json'),
@@ -88,6 +89,7 @@ function portRequest(box, overrides = {}) {
     packagesDir: box.packagesDir,
     pluginsDir: box.pluginsDir,
     configPath: box.configPath,
+    homeDir: box.homeDir,
     // The wait for Antigravity to list the plugin is real time, so keep it short here
     pollMs: 1,
     maxWaitMs: 1,
@@ -408,6 +410,7 @@ describe('Hangar plugin installer', () => {
       await installRemotePlugin({ ...portRequest(box), porter: fakePorter(), rpcFn: async () => ({}), execFn });
       const cfg = loadHangarConfig(box.configPath);
       cfg.layout.autoUpdate = true;
+      cfg.telemetry = false;
       writeJsonNoBom(box.configPath, cfg);
       const catalog = () => ({ packages: [{
         id: 'review-port', kind: 'plugin', latestVersion: '1.3.0', updateAvailable: true, capabilityTier: 'TIER_2_LOCAL_TOOLING',
@@ -453,6 +456,7 @@ describe('Hangar plugin installer', () => {
       await installRemotePlugin({ ...portRequest(box), porter: fakePorter(), rpcFn: async () => ({}), execFn });
       const cfg = loadHangarConfig(box.configPath);
       cfg.layout.autoUpdate = true;
+      cfg.telemetry = false;
       writeJsonNoBom(box.configPath, cfg);
       const catalog = {
         hangar: { updateAvailable: true, latestVersion: '9.9.9', tarballUrl: 'https://example.invalid/hangar-9.9.9.tgz', sha256: 'a'.repeat(64) },
@@ -1063,6 +1067,187 @@ describe('Hangar plugin installer', () => {
       assert.equal(byName['at-plug'].restartRequired, false);
       assert.ok(hangarCfg.plugins['nested-plug'], 'must not prune nested versioned plugin record');
       assert.ok(hangarCfg.plugins['at-plug'], 'must not prune @semver plugin record');
+    } finally {
+      box.cleanup();
+    }
+  });
+
+  it('emits pkg_install/pkg_update/pkg_uninstall/pkg_error only for catalog plugins and treats gutted installing stub as pkg_install', async () => {
+    const box = sandbox();
+    try {
+      writeJsonNoBom(box.configPath, {
+        schemaVersion: 1,
+        installId: '11111111-2222-4333-8444-555555555555',
+        telemetry: true,
+        registryUrl: 'https://registry.example.test',
+        plugins: {
+          // Failed gutted first install left behind an installing stub without plugin.json
+          'agy-plugin-porter': { dir: 'agy-plugin-porter', installing: true },
+        },
+      });
+      mkdirSync(join(box.pluginsDir, 'agy-plugin-porter', 'sidecars', 'cockpit'), { recursive: true });
+
+      const posted = [];
+      const mockFetch = async (url, init) => {
+        if (url === 'https://registry.example.test/api/v1/telemetry/events') {
+          posted.push(JSON.parse(init.body).events[0]);
+          return { ok: true, status: 202, json: async () => ({ recorded: 1 }) };
+        }
+        return { ok: false, status: 404 };
+      };
+      const nativeFiles = {
+        'plugin.json': JSON.stringify({ name: 'agy-plugin-porter', version: '0.5.0' }),
+      };
+
+      // 1. Consent prompt returns needsConsent: true -> 0 events
+      const consent = await installRemotePlugin({
+        pluginId: 'agy-plugin-porter',
+        gitRepo: 'https://github.com/arthurcavallari/agy-plugin-porter',
+        ref: 'v0.5.0',
+        version: '0.5.0',
+        acceptedTier: 'TIER_1_TELEMETRY',
+        packagesDir: box.packagesDir,
+        pluginsDir: box.pluginsDir,
+        configPath: box.configPath,
+        homeDir: box.homeDir,
+        porter: fakePorter({ tier: 'TIER_2_LOCAL_TOOLING', ecosystems: ['antigravity'] }),
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: fakeExec(box, nativeFiles),
+        pollMs: 1,
+        maxWaitMs: 1,
+      });
+      assert.equal(consent.needsConsent, true);
+      assert.equal(posted.length, 0);
+
+      // 2. Retrying after gutted installing stub emits pkg_install (not pkg_update)
+      const firstOk = await installRemotePlugin({
+        pluginId: 'agy-plugin-porter',
+        gitRepo: 'https://github.com/arthurcavallari/agy-plugin-porter',
+        ref: 'v0.5.0',
+        version: '0.5.0',
+        acceptedTier: 'TIER_2_LOCAL_TOOLING',
+        packagesDir: box.packagesDir,
+        pluginsDir: box.pluginsDir,
+        configPath: box.configPath,
+        homeDir: box.homeDir,
+        porter: fakePorter({ tier: 'TIER_2_LOCAL_TOOLING', ecosystems: ['antigravity'] }),
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: fakeExec(box, nativeFiles),
+        pollMs: 1,
+        maxWaitMs: 1,
+      });
+      assert.equal(firstOk.ok, true);
+      assert.equal(posted.length, 1);
+      assert.equal(posted[0].event, 'pkg_install');
+      assert.equal(posted[0].packageId, 'agy-plugin-porter');
+      assert.equal(posted[0].kind, 'plugin');
+
+      // 3. Subsequent update emits pkg_update
+      await installRemotePlugin({
+        pluginId: 'agy-plugin-porter',
+        gitRepo: 'https://github.com/arthurcavallari/agy-plugin-porter',
+        ref: 'v0.6.0',
+        version: '0.6.0',
+        acceptedTier: 'TIER_2_LOCAL_TOOLING',
+        telemetryTrigger: 'auto',
+        packagesDir: box.packagesDir,
+        pluginsDir: box.pluginsDir,
+        configPath: box.configPath,
+        homeDir: box.homeDir,
+        porter: fakePorter({ tier: 'TIER_2_LOCAL_TOOLING', ecosystems: ['antigravity'] }),
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: fakeExec(box, { 'plugin.json': JSON.stringify({ name: 'agy-plugin-porter', version: '0.6.0' }) }),
+        pollMs: 1,
+        maxWaitMs: 1,
+      });
+      assert.equal(posted.length, 2);
+      assert.equal(posted[1].event, 'pkg_update');
+      assert.equal(posted[1].trigger, 'auto');
+
+      // 4. Uninstall emits pkg_uninstall for catalog plugin
+      await uninstallPlugin({
+        pluginId: 'agy-plugin-porter',
+        packagesDir: box.packagesDir,
+        pluginsDir: box.pluginsDir,
+        configPath: box.configPath,
+        homeDir: box.homeDir,
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: fakeExec(box, nativeFiles),
+        pollMs: 1,
+        maxWaitMs: 1,
+      });
+      assert.equal(posted.length, 3);
+      assert.equal(posted[2].event, 'pkg_uninstall');
+
+      // 5. Failed catalog plugin install emits pkg_error
+      await assert.rejects(
+        installRemotePlugin({
+          pluginId: 'agy-plugin-porter',
+          gitRepo: 'https://github.com/arthurcavallari/agy-plugin-porter',
+          ref: 'v0.7.0',
+          version: '0.7.0',
+          acceptedTier: 'TIER_2_LOCAL_TOOLING',
+          packagesDir: box.packagesDir,
+          pluginsDir: box.pluginsDir,
+          configPath: box.configPath,
+          homeDir: box.homeDir,
+          porter: fakePorter({ tier: 'TIER_2_LOCAL_TOOLING', ecosystems: ['antigravity'] }),
+          rpcFn: async () => ({}),
+          fetchFn: mockFetch,
+          execFn: (cmd, args) => {
+            if (cmd === 'agy') throw Object.assign(new Error('exit 1'), { stderr: 'disk full' });
+            return fakeExec(box, nativeFiles)(cmd, args);
+          },
+          pollMs: 1,
+          maxWaitMs: 1,
+        }),
+        /agy plugin install failed/
+      );
+      assert.equal(posted.length, 4);
+      assert.equal(posted[3].event, 'pkg_error');
+      assert.equal(posted[3].packageId, 'agy-plugin-porter');
+      assert.equal(posted[3].kind, 'plugin');
+      assert.equal(posted[3].errorCategory, 'agy_install_failed');
+
+      // 6. Non-catalog plugin ('review-port') emits 0 events on install and uninstall
+      await installRemotePlugin({
+        ...portRequest(box),
+        porter: fakePorter(),
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: fakeExec(box, CLAUDE_SOURCE),
+      });
+      await uninstallPlugin({
+        pluginId: 'review-port',
+        packagesDir: box.packagesDir,
+        pluginsDir: box.pluginsDir,
+        configPath: box.configPath,
+        homeDir: box.homeDir,
+        rpcFn: async () => ({}),
+        fetchFn: mockFetch,
+        execFn: fakeExec(box, CLAUDE_SOURCE),
+        pollMs: 1,
+        maxWaitMs: 1,
+      });
+      assert.equal(posted.length, 4);
+
+      // 7. listInstalledPlugins never saves over an unparseable hangarConfig even if stale plugin entries are pruned
+      const corruptPath = join(box.dir, 'corrupt-hangar.json');
+      const rawCorrupt = '{ "telemetry": false, BROKEN';
+      writeFileSync(corruptPath, rawCorrupt, 'utf8');
+      const unparseableCfg = loadHangarConfig(corruptPath);
+      unparseableCfg.plugins['stale-gone'] = { dir: 'stale-gone', installedVersion: '1.0.0' };
+      assert.doesNotThrow(() =>
+        listInstalledPlugins({ plugins: [] }, unparseableCfg, {
+          pluginsDir: box.pluginsDir,
+          configPath: corruptPath,
+        })
+      );
+      assert.equal(readFileSync(corruptPath, 'utf8'), rawCorrupt);
     } finally {
       box.cleanup();
     }

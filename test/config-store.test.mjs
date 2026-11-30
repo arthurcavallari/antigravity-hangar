@@ -1,12 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   assertValidSidecarId,
   buildChildIframeUrl,
+  isHangarConfigUnparseable,
+  isTelemetryEnabled,
   loadHangarConfig,
+  peekHangarConfig,
   readJsonSafe,
   saveHangarConfig,
   updateSidecarRule,
@@ -14,7 +17,17 @@ import {
   writeJsonNoBom,
 } from '../lib/config-store.mjs';
 import { HibernationManager } from '../lib/hibernation-manager.mjs';
+import {
+  closeTerminalSideChatStreams,
+  getHangarSideChatCount,
+  markHangarSideChatId,
+} from '../lib/jetbox-sidechat.mjs';
 import { enrichSidecarList, fetchHangarState, manageChildSidecar } from '../lib/state-orchestrator.mjs';
+import {
+  getTrackedHangarTerminalCount,
+  loadPersistedHangarTerminalIds,
+  markHangarTerminalId,
+} from '../lib/terminal-uris.mjs';
 
 describe('config-store and child iframe URL normalization', () => {
   it('targets child raw webPort on 127.0.0.1 with Gateway token and forwards conversationId', () => {
@@ -501,6 +514,103 @@ describe('config-store and child iframe URL normalization', () => {
       assert.equal(res.ok, true);
       assert.equal(calls.some((c) => c.method === 'ManageSidecar' && c.payload.action === 'SIDECAR_ACTION_RESTART'), true);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed on corrupt hangar.json telemetry, provides read-only peekHangarConfig, and skips installId writes when opted out', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-telemetry-guards-'));
+    const prevDnt = process.env.DO_NOT_TRACK;
+    try {
+      const corruptPath = join(dir, 'corrupt-hangar.json');
+      writeFileSync(corruptPath, '{ "telemetry": false, ', 'utf8');
+      const corruptCfg = loadHangarConfig(corruptPath);
+      assert.equal(isHangarConfigUnparseable(corruptCfg), true);
+      assert.equal(isTelemetryEnabled(corruptCfg, {}), false);
+      assert.equal(isTelemetryEnabled(null, {}), false);
+      assert.equal(isTelemetryEnabled('bad', {}), false);
+      assert.equal(isTelemetryEnabled([], {}), false);
+      assert.equal(isHangarConfigUnparseable({}), false);
+      assert.equal(isHangarConfigUnparseable(null), false);
+
+      const missingPath = join(dir, 'missing-hangar.json');
+      assert.equal(peekHangarConfig(missingPath), null);
+      assert.equal(existsSync(missingPath), false);
+      assert.equal(peekHangarConfig(corruptPath), null);
+
+      const arrayPath = join(dir, 'array-hangar.json');
+      writeFileSync(arrayPath, '[1, 2, 3]', 'utf8');
+      assert.equal(peekHangarConfig(arrayPath), null);
+
+      const validPath = join(dir, 'valid-hangar.json');
+      const validBody = JSON.stringify({ schemaVersion: 1, sidecars: { demo: { scope: 'global' } } });
+      writeFileSync(validPath, validBody, 'utf8');
+      assert.deepEqual(peekHangarConfig(validPath), { schemaVersion: 1, sidecars: { demo: { scope: 'global' } } });
+      assert.equal(readFileSync(validPath, 'utf8'), validBody);
+
+      const newCfgPath = join(dir, 'new-dnt-hangar.json');
+      process.env.DO_NOT_TRACK = '1';
+      const dntNewCfg = loadHangarConfig(newCfgPath);
+      assert.equal(existsSync(newCfgPath), false);
+      assert.equal(isTelemetryEnabled(dntNewCfg), false);
+      assert.equal(isHangarConfigUnparseable(dntNewCfg), false);
+
+      const existingNoIdPath = join(dir, 'existing-no-id.json');
+      const rawNoId = JSON.stringify({ schemaVersion: 1 });
+      writeFileSync(existingNoIdPath, rawNoId, 'utf8');
+      loadHangarConfig(existingNoIdPath);
+      assert.equal(readFileSync(existingNoIdPath, 'utf8'), rawNoId);
+
+      delete process.env.DO_NOT_TRACK;
+      loadHangarConfig(existingNoIdPath, { env: { DO_NOT_TRACK: '1' } });
+      assert.equal(readFileSync(existingNoIdPath, 'utf8'), rawNoId);
+      loadHangarConfig(existingNoIdPath, { env: { HANGAR_TELEMETRY: '0' } });
+      assert.equal(readFileSync(existingNoIdPath, 'utf8'), rawNoId);
+
+      const optOutPath = join(dir, 'opt-out.json');
+      const rawOptOut = JSON.stringify({ schemaVersion: 1, telemetry: false });
+      writeFileSync(optOutPath, rawOptOut, 'utf8');
+      loadHangarConfig(optOutPath, { env: {} });
+      assert.equal(readFileSync(optOutPath, 'utf8'), rawOptOut);
+
+      loadHangarConfig(existingNoIdPath, { env: {} });
+      const persisted = JSON.parse(readFileSync(existingNoIdPath, 'utf8'));
+      assert.match(persisted.installId, /^[0-9a-f-]{36}$/i);
+    } finally {
+      if (prevDnt === undefined) {
+        delete process.env.DO_NOT_TRACK;
+      } else {
+        process.env.DO_NOT_TRACK = prevDnt;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('counts tracked Hangar terminals and active Hangar-owned sidechats', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-counters-'));
+    try {
+      const missingTermStore = join(dir, 'missing-terminals.json');
+      assert.equal(getTrackedHangarTerminalCount(missingTermStore), 0);
+
+      const corruptTermStore = join(dir, 'corrupt-terminals.json');
+      writeFileSync(corruptTermStore, '{ broken', 'utf8');
+      assert.equal(getTrackedHangarTerminalCount(corruptTermStore), 0);
+
+      const termStore = join(dir, 'hangar-terminals.json');
+      writeFileSync(termStore, JSON.stringify({ terminals: { 't-1': 100, 't-2': 200 } }), 'utf8');
+      assert.equal(getTrackedHangarTerminalCount(termStore), 2);
+      loadPersistedHangarTerminalIds(termStore);
+      markHangarTerminalId('t-3', Date.now(), termStore);
+      assert.equal(getTrackedHangarTerminalCount(termStore), 3);
+
+      const baseChats = getHangarSideChatCount();
+      const chatId = '11111111-2222-4333-8444-555555555555';
+      markHangarSideChatId(chatId);
+      assert.equal(getHangarSideChatCount(), baseChats + 1);
+      closeTerminalSideChatStreams({ cascadeId: chatId, markDeleted: true });
+      assert.equal(getHangarSideChatCount(), baseChats);
+    } finally {
+      loadPersistedHangarTerminalIds(join(dir, 'empty-reset.json'));
       rmSync(dir, { recursive: true, force: true });
     }
   });

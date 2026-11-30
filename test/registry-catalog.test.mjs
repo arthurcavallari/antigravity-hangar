@@ -10,6 +10,7 @@ import {
   isNewerSemver,
   probeUpstreamVersion,
   readInstalledSidecarVersion,
+  runAutoUpdates,
   sortCatalogPackages,
 } from '../lib/registry-catalog.mjs';
 import { enrichSidecarList } from '../lib/state-orchestrator.mjs';
@@ -51,11 +52,17 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
 
       const sidecarsDir = join(dir, 'sidecars');
       const packagesDir = join(dir, 'packages');
+      const pluginsDir = join(dir, 'plugins');
+      const terminalsPath = join(dir, 'terminals.json');
       // Before sidecar.json exists on disk, stale hangar.json rule must not mark package as installed
       const catalogNotOnDisk = await fetchRegistry({
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         fetchFn: async () => ({
           ok: true,
           json: async () => ({
@@ -72,6 +79,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         fetchFn: async () => ({
           ok: true,
           json: async () => ({
@@ -102,6 +113,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         fetchFn: async () => ({
           ok: true,
           json: async () => ({
@@ -149,6 +164,9 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         sidecarsDir: join(dir, 'sidecars'),
         packagesDir: join(dir, 'packages'),
         pluginsDir,
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: true,
         fetchFn: async (url) => {
           fetched.push(url);
@@ -207,12 +225,32 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       const secondLoad = loadHangarConfig(cfgPath);
       assert.equal(secondLoad.installId, firstLoad.installId);
 
+      const daemonDir = join(dir, '.gemini', 'antigravity', 'daemon');
+      mkdirSync(daemonDir, { recursive: true });
+      writeJsonNoBom(join(daemonDir, 'hub_60783.json'), { lsVersion: '2.36.0' });
+      const sidecarsDir = join(dir, 'sidecars');
+      const packagesDir = join(dir, 'packages');
+      const pluginsDir = join(dir, 'plugins');
+      const terminalsPath = join(dir, 'hangar-terminals.json');
+      mkdirSync(join(packagesDir, 'context-monitor@1.0.0'), { recursive: true });
+      createSidecarLink(join(packagesDir, 'context-monitor@1.0.0'), join(sidecarsDir, 'context-monitor'));
+      writeJsonNoBom(join(pluginsDir, 'agy-plugin-porter', 'plugin.json'), { name: 'agy-plugin-porter', version: '0.5.0' });
+
       let capturedUrl = '';
       let capturedOpts = null;
       await fetchRegistry({
         configPath: cfgPath,
-        env: {},
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:60783' },
         platform: 'win32',
+        arch: 'x64',
+        nodeVersion: '22.14.0',
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
+        noCache: true,
         fetchFn: async (url, opts) => {
           capturedUrl = url;
           capturedOpts = opts;
@@ -223,15 +261,46 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       assert.equal(capturedUrl, 'https://registry.example.test/registry.json');
       assert.deepEqual(capturedOpts.headers, {
         'X-Hangar-Install-Id': firstLoad.installId,
-        'X-Hangar-Version': HANGAR_VERSION,
+        'X-Hangar-Version': HANGAR_VERSION.toLowerCase(),
         'X-Hangar-OS': 'win32',
+        'X-Hangar-IDE-Version': '2.36.0',
+        'X-Hangar-Arch': 'x64',
+        'X-Hangar-Node': '22.14.0',
         'X-Hangar-Sidecars': '2',
+        'X-Hangar-Plugins': '1',
+        'X-Hangar-Features': '0',
+        'X-Hangar-Workspaces': '0',
+        'X-Hangar-Catalog-Packages': 'context-monitor',
       });
+
+      const directHeaders = buildRegistryHeaders(firstLoad, {
+        env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:60783' },
+        platform: 'linux',
+        arch: 'arm64',
+        nodeVersion: '22.14.0',
+        homeDir: dir,
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        terminalsPath,
+        sideChatCount: 1,
+        noCache: true,
+      });
+      assert.equal(Object.keys(directHeaders).length, 11);
+      assert.equal(directHeaders['X-Hangar-OS'], 'linux');
+      assert.equal(directHeaders['X-Hangar-Arch'], 'arm64');
+      assert.equal(directHeaders['X-Hangar-Features'], '16');
 
       // Opt-out via DO_NOT_TRACK=1
       let dntOpts = null;
       await fetchRegistry({
         configPath: cfgPath,
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         env: { DO_NOT_TRACK: '1' },
         platform: 'win32',
         fetchFn: async (_url, opts) => {
@@ -243,7 +312,16 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
 
       // Opt-out via HANGAR_TELEMETRY=0
       assert.deepEqual(
-        buildRegistryHeaders(firstLoad, { env: { HANGAR_TELEMETRY: '0' }, platform: 'linux' }),
+        buildRegistryHeaders(firstLoad, {
+          env: { HANGAR_TELEMETRY: '0' },
+          platform: 'linux',
+          homeDir: dir,
+          sidecarsDir,
+          packagesDir,
+          pluginsDir,
+          terminalsPath,
+          sideChatCount: 0,
+        }),
         {}
       );
 
@@ -255,6 +333,12 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       let cfgOptOutOpts = null;
       await fetchRegistry({
         configPath: cfgPath,
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
         env: {},
         platform: 'darwin',
         fetchFn: async (_url, opts) => {
@@ -280,6 +364,13 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       let normalizedUrl = '';
       await fetchRegistry({
         configPath: cfgPath,
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath,
+        sideChatCount: 0,
+        noCache: true,
         env: {},
         platform: 'linux',
         fetchFn: async (url) => {
@@ -441,6 +532,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         fetchFn: mockFetch,
         probeUpstream: true,
       });
@@ -554,6 +649,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: true,
         fetchFn: makeFetch({
           'https://registry.example.test/registry.json': {
@@ -680,6 +779,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: true,
         fetchFn: async (url) => {
           requested.push(url);
@@ -729,6 +832,12 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       const catalog = await fetchRegistry({
         configPath: cfgPath,
         sidecarsDir: join(dir, 'sidecars'),
+        packagesDir: join(dir, 'packages'),
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
+        noCache: true,
         env: {},
         fetchFn: async (url, opts) => {
           calls.push({ url, headers: opts?.headers });
@@ -793,6 +902,9 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         sidecarsDir,
         packagesDir,
         pluginsDir,
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: false,
         autoUpdate: true,
         delayMs: 0,
@@ -897,6 +1009,10 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         configPath: cfgPath,
         sidecarsDir,
         packagesDir,
+        pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: true,
         fetchFn: async (url) => {
           if (url === 'https://registry.example.test/registry.json') {
@@ -1010,6 +1126,9 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         sidecarsDir: join(dir, 'sidecars'),
         packagesDir: join(dir, 'packages'),
         pluginsDir: join(dir, 'plugins'),
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
         probeUpstream: false,
         fetchFn: async (url) => {
           if (!url.endsWith('/registry.json')) return { ok: false, status: 404 };
@@ -1068,6 +1187,141 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       const firstUnverifiedIdx = catalog.packages.findIndex((p) => p.author?.verified !== true);
       const lastVerifiedIdx = catalog.packages.map((p) => p.author?.verified === true).lastIndexOf(true);
       assert.ok(firstUnverifiedIdx > lastVerifiedIdx, 'every verified extension must precede unverified entries');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('registers remote catalog IDs on fetchRegistry and forwards telemetryTrigger=auto from runAutoUpdates', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-autoupdate-telemetry-test-'));
+    try {
+      const cfgPath = join(dir, 'hangar.json');
+      const agyCfgPath = join(dir, 'config.json');
+      const sidecarsDir = join(dir, 'sidecars');
+      const packagesDir = join(dir, 'packages');
+      const pluginsDir = join(dir, 'plugins');
+      const installId = '11111111-2222-4333-8444-555555555555';
+
+      installManagedCopy(sidecarsDir, packagesDir, 'remote-new-sc');
+      writeJsonNoBom(join(sidecarsDir, 'remote-new-sc', 'sidecar.json'), { command: 'node', args: ['server.mjs'] });
+      writeJsonNoBom(join(sidecarsDir, 'remote-new-sc', 'package.json'), { name: 'remote-new-sc', version: '1.0.0' });
+      installManagedCopy(sidecarsDir, packagesDir, 'hangar');
+      writeJsonNoBom(join(sidecarsDir, 'hangar', 'sidecar.json'), { command: 'node', args: ['server.mjs'] });
+      writeJsonNoBom(join(sidecarsDir, 'hangar', 'package.json'), { name: 'antigravity-hangar', version: HANGAR_VERSION });
+      writeJsonNoBom(agyCfgPath, { sidecars: { 'remote-new-sc': { enabled: true }, hangar: { enabled: true } } });
+      writeJsonNoBom(cfgPath, {
+        schemaVersion: 1,
+        installId,
+        telemetry: true,
+        registryUrl: 'https://registry.example.test',
+        layout: { autoUpdate: true },
+        sidecars: {
+          'remote-new-sc': {
+            scope: 'global',
+            workspaces: ['*'],
+            installedVersion: '1.0.0',
+            capabilityTier: 'TIER_1_TELEMETRY',
+            source: 'github',
+            gitRepo: 'https://github.com/acme/remote-new-sc',
+          },
+        },
+      });
+
+      const postedEvents = [];
+      await fetchRegistry({
+        configPath: cfgPath,
+        agyConfigPath: agyCfgPath,
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
+        probeUpstream: false,
+        autoUpdate: true,
+        delayMs: 0,
+        rpcFn: async () => ({ ok: true }),
+        execFn: (cmd, args) => {
+          if (cmd !== 'git' || args[0] !== 'clone') return;
+          const repoUrl = args[args.length - 2];
+          const dest = args[args.length - 1];
+          mkdirSync(dest, { recursive: true });
+          const isHangar = repoUrl.endsWith('/hangar');
+          writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['server.mjs'] });
+          writeJsonNoBom(join(dest, 'package.json'), {
+            name: isHangar ? 'antigravity-hangar' : 'remote-new-sc',
+            version: isHangar ? '99.0.0' : '1.1.0',
+          });
+        },
+        fetchFn: async (url, init) => {
+          if (url === 'https://registry.example.test/api/v1/telemetry/events') {
+            postedEvents.push(...JSON.parse(init.body).events);
+            return { ok: true, status: 202, json: async () => ({ recorded: 1 }) };
+          }
+          if (url === 'https://registry.example.test/registry.json') {
+            return {
+              ok: true,
+              json: async () => ({
+                hangar: { id: 'hangar', latestVersion: '99.0.0', release: { gitRepo: 'https://github.com/acme/hangar' } },
+                packages: [
+                  {
+                    id: 'remote-new-sc',
+                    name: 'Remote New SC',
+                    latestVersion: '1.1.0',
+                    capabilityTier: 'TIER_1_TELEMETRY',
+                    release: { gitRepo: 'https://github.com/acme/remote-new-sc' },
+                  },
+                ],
+              }),
+            };
+          }
+          return { ok: false, status: 404 };
+        },
+      });
+
+      assert.equal(postedEvents.length, 2);
+      assert.deepEqual(
+        postedEvents.map((e) => ({ event: e.event, packageId: e.packageId, trigger: e.trigger })),
+        [
+          { event: 'pkg_update', packageId: 'remote-new-sc', trigger: 'auto' },
+          { event: 'self_update', packageId: 'hangar', trigger: 'auto' },
+        ]
+      );
+
+      // Before the running Hangar process restarts, GLOBAL_SIDECARS_DIR still reports updateAvailable=true
+      // against HANGAR_VERSION; a repeat runAutoUpdates check must not re-stage 99.0.0 or emit duplicate self_update.
+      const repeatRes = await runAutoUpdates(
+        {
+          hangar: {
+            id: 'hangar',
+            installedVersion: HANGAR_VERSION,
+            latestVersion: '99.0.0',
+            updateAvailable: true,
+            gitRepo: 'https://github.com/acme/hangar',
+          },
+          packages: [],
+          sidecarUpdates: {},
+        },
+        {
+          configPath: cfgPath,
+          agyConfigPath: agyCfgPath,
+          sidecarsDir,
+          packagesDir,
+          pluginsDir,
+          homeDir: dir,
+          delayMs: 0,
+          rpcFn: async () => ({ ok: true }),
+          fetchFn: async (url, init) => {
+            if (url === 'https://registry.example.test/api/v1/telemetry/events') {
+              postedEvents.push(...JSON.parse(init.body).events);
+              return { ok: true, status: 202, json: async () => ({ recorded: 1 }) };
+            }
+            return { ok: false, status: 404 };
+          },
+        }
+      );
+      assert.equal(repeatRes.hangar, null);
+      assert.equal(postedEvents.length, 2, 'must not emit duplicate self_update while awaiting restart');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
