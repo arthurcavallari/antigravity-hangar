@@ -1234,6 +1234,20 @@ describe('Hangar plugin installer', () => {
         maxWaitMs: 1,
       });
       assert.equal(posted.length, 4);
+
+      // 7. listInstalledPlugins never saves over an unparseable hangarConfig even if stale plugin entries are pruned
+      const corruptPath = join(box.dir, 'corrupt-hangar.json');
+      const rawCorrupt = '{ "telemetry": false, BROKEN';
+      writeFileSync(corruptPath, rawCorrupt, 'utf8');
+      const unparseableCfg = loadHangarConfig(corruptPath);
+      unparseableCfg.plugins['stale-gone'] = { dir: 'stale-gone', installedVersion: '1.0.0' };
+      assert.doesNotThrow(() =>
+        listInstalledPlugins({ plugins: [] }, unparseableCfg, {
+          pluginsDir: box.pluginsDir,
+          configPath: corruptPath,
+        })
+      );
+      assert.equal(readFileSync(corruptPath, 'utf8'), rawCorrupt);
     } finally {
       box.cleanup();
     }

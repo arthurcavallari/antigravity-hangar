@@ -10,6 +10,7 @@ import {
   isNewerSemver,
   probeUpstreamVersion,
   readInstalledSidecarVersion,
+  runAutoUpdates,
   sortCatalogPackages,
 } from '../lib/registry-catalog.mjs';
 import { enrichSidecarList } from '../lib/state-orchestrator.mjs';
@@ -1286,6 +1287,41 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
           { event: 'self_update', packageId: 'hangar', trigger: 'auto' },
         ]
       );
+
+      // Before the running Hangar process restarts, GLOBAL_SIDECARS_DIR still reports updateAvailable=true
+      // against HANGAR_VERSION; a repeat runAutoUpdates check must not re-stage 99.0.0 or emit duplicate self_update.
+      const repeatRes = await runAutoUpdates(
+        {
+          hangar: {
+            id: 'hangar',
+            installedVersion: HANGAR_VERSION,
+            latestVersion: '99.0.0',
+            updateAvailable: true,
+            gitRepo: 'https://github.com/acme/hangar',
+          },
+          packages: [],
+          sidecarUpdates: {},
+        },
+        {
+          configPath: cfgPath,
+          agyConfigPath: agyCfgPath,
+          sidecarsDir,
+          packagesDir,
+          pluginsDir,
+          homeDir: dir,
+          delayMs: 0,
+          rpcFn: async () => ({ ok: true }),
+          fetchFn: async (url, init) => {
+            if (url === 'https://registry.example.test/api/v1/telemetry/events') {
+              postedEvents.push(...JSON.parse(init.body).events);
+              return { ok: true, status: 202, json: async () => ({ recorded: 1 }) };
+            }
+            return { ok: false, status: 404 };
+          },
+        }
+      );
+      assert.equal(repeatRes.hangar, null);
+      assert.equal(postedEvents.length, 2, 'must not emit duplicate self_update while awaiting restart');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
