@@ -95,7 +95,7 @@ describe('registry.json validation', () => {
     );
   });
 
-  it('SH-18: keeps package.json, registry.json, and lockfileVersion 3 package-lock.json aligned on sidecar-kit ^1.11.0 and agy-plugin-porter ^0.5.1', () => {
+  it('SH-18: keeps package.json, registry.json, and lockfileVersion 3 package-lock.json aligned on sidecar-kit ^1.11.1 and agy-plugin-porter ^0.5.1', () => {
     const pkgRaw = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
     const lockRaw = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8');
     const pkg = JSON.parse(pkgRaw);
@@ -105,7 +105,7 @@ describe('registry.json validation', () => {
 
     assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
     assert.equal(reg.hangar.latestVersion, pkg.version);
-    assert.equal(pkg.dependencies['antigravity-sidecar-kit'], '^1.11.0');
+    assert.equal(pkg.dependencies['antigravity-sidecar-kit'], '^1.11.1');
     assert.equal(pkg.dependencies['agy-plugin-porter'], '^0.5.1');
     assert.match(installedKit.version, /^1\.11\./);
     assert.equal(lock.lockfileVersion, 3);
