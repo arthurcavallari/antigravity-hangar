@@ -54,13 +54,14 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
-    "agy-plugin-porter": "^0.5.0",
-    "antigravity-sidecar-kit": "^1.10.0"
+    "agy-plugin-porter": "^0.5.1",
+    "antigravity-sidecar-kit": "^1.11.1"
   },
   "devDependencies": {
     "linkedom": "^0.18.15"
   },
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
     "start": "node server.mjs",
     "setup": "node setup.mjs",
     "uninstall": "node setup.mjs --uninstall",
