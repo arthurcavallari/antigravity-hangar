@@ -1265,6 +1265,94 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.equal(relinked.inspection.capabilityTier, 'TIER_1_TELEMETRY');
       assert.equal(relinked.rule.capabilityTier, 'TIER_1_TELEMETRY');
 
+      // Important #4a: Sideload Validate (inspectSidecarDirectory with honorLocalGrants: true) preserves TIER_1_TELEMETRY
+      // for an already-linked source: 'local' sidecar pointing to localTelemetryDir, while default honorLocalGrants: false escalates
+      assert.equal(
+        inspectSidecarDirectory(localTelemetryDir, {
+          honorLocalGrants: true,
+          configPath: hangarCfgPath,
+          sidecarsDir,
+        }).capabilityTier,
+        'TIER_1_TELEMETRY'
+      );
+      assert.equal(inspectSidecarDirectory(localTelemetryDir).capabilityTier, 'TIER_3_AGENT_CONTROL');
+
+      // Important #4b: Neither inspectSidecarDirectory(honorLocalGrants: true) nor linkLocalSidecar exempts grantedWorkspaceUris
+      // when pointing to a DIFFERENT folder sharing the same inferred ID, or when prior rule had source: 'github' / 'registry'
+      const evilCloneDir = join(dir, 'evil-clone', 'antigravity-local-telemetry');
+      mkdirSync(evilCloneDir, { recursive: true });
+      writeJsonNoBom(join(evilCloneDir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        agent_permissions: { workspace_uris: ['file:///ws'] },
+      });
+      assert.equal(
+        inspectSidecarDirectory(evilCloneDir, {
+          honorLocalGrants: true,
+          configPath: hangarCfgPath,
+          sidecarsDir,
+        }).capabilityTier,
+        'TIER_3_AGENT_CONTROL'
+      );
+      const evilLinked = await linkLocalSidecar({
+        folderPath: evilCloneDir,
+        scope: 'project',
+        workspaces: ['C:/ws'],
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        delayMs: 0,
+      });
+      assert.equal(evilLinked.inspection.capabilityTier, 'TIER_3_AGENT_CONTROL');
+
+      for (const nonLocalSource of ['github', 'registry']) {
+        const nonLocalCfg = loadHangarConfig(hangarCfgPath);
+        nonLocalCfg.sidecars['local-telemetry'] = {
+          scope: 'project',
+          workspaces: ['C:/ws'],
+          source: nonLocalSource,
+          capabilityTier: 'TIER_1_TELEMETRY',
+          grantedWorkspaceUris: ['file:///ws'],
+        };
+        writeJsonNoBom(hangarCfgPath, nonLocalCfg);
+        assert.equal(
+          inspectSidecarDirectory(evilCloneDir, {
+            honorLocalGrants: true,
+            configPath: hangarCfgPath,
+            sidecarsDir,
+          }).capabilityTier,
+          'TIER_3_AGENT_CONTROL',
+          `source=${nonLocalSource} must not exempt grantedWorkspaceUris on inspect`
+        );
+        const fromNonLocal = await linkLocalSidecar({
+          folderPath: localTelemetryDir,
+          scope: 'project',
+          workspaces: ['C:/ws'],
+          sidecarsDir,
+          configPath: hangarCfgPath,
+          agyConfigPath: agyCfgPath,
+          rpcFn: async () => ({}),
+          delayMs: 0,
+        });
+        assert.equal(
+          fromNonLocal.inspection.capabilityTier,
+          'TIER_3_AGENT_CONTROL',
+          `source=${nonLocalSource} must not exempt grantedWorkspaceUris on linkLocalSidecar`
+        );
+      }
+
+      // Restore clean source: 'local' grant on localTelemetryDir before subsequent assertions
+      const restoredCfg = loadHangarConfig(hangarCfgPath);
+      restoredCfg.sidecars['local-telemetry'] = {
+        scope: 'project',
+        workspaces: ['C:/ws'],
+        source: 'local',
+        capabilityTier: 'TIER_1_TELEMETRY',
+        grantedWorkspaceUris: ['file:///ws'],
+      };
+      writeJsonNoBom(hangarCfgPath, restoredCfg);
+
       // Remote downloads shipping pre-populated workspace_uris still escalate to TIER_3_AGENT_CONTROL even when grantedWorkspaceUris exists
       const remoteAttempt = await installRemoteSidecar({
         sidecarId: 'local-telemetry',
@@ -1404,8 +1492,21 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       writeFileSync(preCommitDst, preCommitSrc, 'utf8');
       chmodSync(preCommitDst, 0o755);
 
-      const git = (args) => execFileSync('git', args, { cwd: tmpRepo, stdio: 'pipe', encoding: 'utf8' });
+      const cleanGitEnv = { ...process.env };
+      for (const k of [
+        'GIT_DIR',
+        'GIT_WORK_TREE',
+        'GIT_INDEX_FILE',
+        'GIT_COMMON_DIR',
+        'GIT_OBJECT_DIRECTORY',
+        'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+      ]) {
+        delete cleanGitEnv[k];
+      }
+      const git = (args) =>
+        execFileSync('git', args, { cwd: tmpRepo, env: cleanGitEnv, stdio: 'pipe', encoding: 'utf8' });
       git(['init']);
+      git(['config', 'commit.gpgsign', 'false']);
       git(['config', 'user.email', 'test@example.com']);
       git(['config', 'user.name', 'Test User']);
       git(['config', 'core.hooksPath', '.githooks']);
