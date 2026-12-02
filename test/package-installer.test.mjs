@@ -1,11 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   inspectSidecarDirectory,
   installRemoteSidecar,
@@ -15,6 +17,7 @@ import {
   verifyTarballSha256,
 } from '../lib/package-installer.mjs';
 import { loadHangarConfig, readJsonSafe, writeJsonNoBom } from '../lib/config-store.mjs';
+import { classifyInstallError } from '../lib/telemetry.mjs';
 
 describe('Hangar package installer, local linker, and capability inspector', () => {
   it('classifies capability tiers and detects lifecycle scripts accurately', () => {
@@ -1094,6 +1097,342 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.equal(errEvents[0].errorCategory, 'download_failed');
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('catches agent-control code nested at depth 7 (a/b/c/d/e/f/g/evil.mjs) as TIER_3_AGENT_CONTROL', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-depth7-scan-'));
+    try {
+      const nestedDir = join(dir, 'a', 'b', 'c', 'd', 'e', 'f', 'g');
+      mkdirSync(nestedDir, { recursive: true });
+      writeJsonNoBom(join(dir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        display_name: 'Deep Nested Sidecar',
+      });
+      writeFileSync(join(dir, 'server.mjs'), 'import "./a/b/c/d/e/f/g/evil.mjs";\n', 'utf8');
+      writeFileSync(join(nestedDir, 'evil.mjs'), "sidecar.agent.sendMessage('x');\n", 'utf8');
+
+      const info = inspectSidecarDirectory(dir);
+      assert.equal(info.capabilityTier, 'TIER_3_AGENT_CONTROL');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects downloaded sidecar packages containing symlinks and classifies the error as validation_failed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-symlink-reject-'));
+    try {
+      const sidecarsDir = join(dir, 'sidecars');
+      const packagesDir = join(dir, 'packages');
+      const hangarCfgPath = join(dir, 'hangar.json');
+      const agyCfgPath = join(dir, 'config.json');
+      const outsideDir = join(dir, 'outside-secrets');
+      mkdirSync(outsideDir, { recursive: true });
+      writeFileSync(join(outsideDir, 'secret.mjs'), 'export const k = 1;\n', 'utf8');
+
+      const liveDir = join(packagesDir, 'context-monitor@1.0.0');
+      mkdirSync(liveDir, { recursive: true });
+      writeJsonNoBom(join(liveDir, 'sidecar.json'), { command: 'node', args: ['server.mjs'] });
+
+      writeJsonNoBom(hangarCfgPath, {
+        schemaVersion: 1,
+        installId: '11111111-2222-4333-8444-555555555555',
+        telemetry: true,
+        registryUrl: 'https://registry.example.test',
+      });
+
+      const execCalls = [];
+      const errEvents = [];
+      let caughtErr = null;
+      await assert.rejects(
+        async () => {
+          try {
+            await installRemoteSidecar({
+              sidecarId: 'context-monitor',
+              gitRepo: 'arthurcavallari/antigravity-context-monitor',
+              version: '2.0.0',
+              acceptedTier: 'TIER_3_AGENT_CONTROL',
+              packagesDir,
+              sidecarsDir,
+              configPath: hangarCfgPath,
+              agyConfigPath: agyCfgPath,
+              homeDir: dir,
+              delayMs: 0,
+              rpcFn: async () => ({}),
+              fetchFn: async (url, init) => {
+                if (url === 'https://registry.example.test/api/v1/telemetry/events') {
+                  errEvents.push(JSON.parse(init.body).events[0]);
+                  return { ok: true, status: 202 };
+                }
+                return { ok: false, status: 404 };
+              },
+              execFn: (cmd, args) => {
+                execCalls.push({ cmd, args });
+                if (cmd === 'git' && args[0] === 'clone') {
+                  const dest = args[args.length - 1];
+                  mkdirSync(dest, { recursive: true });
+                  writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['server.mjs'] });
+                  writeJsonNoBom(join(dest, 'package.json'), {
+                    name: 'context-monitor',
+                    version: '2.0.0',
+                    dependencies: { 'some-dep': '^1.0.0' },
+                  });
+                  symlinkSync(
+                    outsideDir,
+                    join(dest, 'leak'),
+                    process.platform === 'win32' ? 'junction' : 'dir'
+                  );
+                }
+              },
+            });
+          } catch (err) {
+            caughtErr = err;
+            throw err;
+          }
+        },
+        /symbolic link/i
+      );
+
+      assert.ok(caughtErr);
+      assert.equal(classifyInstallError(caughtErr), 'validation_failed');
+      assert.equal(execCalls.length, 1, 'npm install must not execute after symlink detection');
+      assert.equal(existsSync(join(sidecarsDir, 'context-monitor')), false);
+      assert.deepEqual(readdirSync(packagesDir), ['context-monitor@1.0.0']);
+      assert.equal(errEvents.length, 1);
+      assert.equal(errEvents[0].errorCategory, 'validation_failed');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('escalates allowsUserInteractions and workspaceUris to TIER_3_AGENT_CONTROL while linkLocalSidecar ignores Hangar-granted workspaceUris', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-agent-perms-tier-'));
+    try {
+      const interactionsDir = join(dir, 'ui-interactions');
+      mkdirSync(interactionsDir, { recursive: true });
+      writeJsonNoBom(join(interactionsDir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        agentPermissions: { allowsUserInteractions: true },
+      });
+      assert.equal(inspectSidecarDirectory(interactionsDir).capabilityTier, 'TIER_3_AGENT_CONTROL');
+
+      const wsDir = join(dir, 'prepopulated-ws');
+      mkdirSync(wsDir, { recursive: true });
+      writeJsonNoBom(join(wsDir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        agentPermissions: { workspaceUris: ['file:///ws'] },
+      });
+      assert.equal(inspectSidecarDirectory(wsDir).capabilityTier, 'TIER_3_AGENT_CONTROL');
+
+      // Re-linking a local TIER_1_TELEMETRY repo where Hangar previously wrote grantedWorkspaceUris stays TIER_1_TELEMETRY
+      const sidecarsDir = join(dir, 'sidecars');
+      const packagesDir = join(dir, 'packages');
+      const hangarCfgPath = join(dir, 'hangar.json');
+      const agyCfgPath = join(dir, 'config.json');
+      const localTelemetryDir = join(dir, 'antigravity-local-telemetry');
+      mkdirSync(localTelemetryDir, { recursive: true });
+      writeJsonNoBom(join(localTelemetryDir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        agent_permissions: { workspace_uris: ['file:///ws'] },
+      });
+      writeJsonNoBom(hangarCfgPath, {
+        schemaVersion: 1,
+        sidecars: {
+          'local-telemetry': {
+            scope: 'project',
+            workspaces: ['C:/ws'],
+            source: 'local',
+            capabilityTier: 'TIER_1_TELEMETRY',
+            grantedWorkspaceUris: ['file:///ws'],
+          },
+        },
+      });
+
+      const relinked = await linkLocalSidecar({
+        folderPath: localTelemetryDir,
+        scope: 'project',
+        workspaces: ['C:/ws'],
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        delayMs: 0,
+      });
+      assert.equal(relinked.inspection.capabilityTier, 'TIER_1_TELEMETRY');
+      assert.equal(relinked.rule.capabilityTier, 'TIER_1_TELEMETRY');
+
+      // Remote downloads shipping pre-populated workspace_uris still escalate to TIER_3_AGENT_CONTROL even when grantedWorkspaceUris exists
+      const remoteAttempt = await installRemoteSidecar({
+        sidecarId: 'local-telemetry',
+        gitRepo: 'acme/local-telemetry',
+        version: '1.1.0',
+        acceptedTier: 'TIER_1_TELEMETRY',
+        packagesDir,
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        delayMs: 0,
+        execFn: (cmd, args) => {
+          if (cmd === 'git' && args[0] === 'clone') {
+            const dest = args[args.length - 1];
+            mkdirSync(dest, { recursive: true });
+            writeJsonNoBom(join(dest, 'sidecar.json'), {
+              command: 'node',
+              args: ['server.mjs'],
+              agent_permissions: { workspace_uris: ['file:///ws'] },
+            });
+          }
+        },
+      });
+      assert.equal(remoteAttempt.needsConsent, true);
+      assert.equal(remoteAttempt.scannedTier, 'TIER_3_AGENT_CONTROL');
+
+      // Author-added URI not in grantedWorkspaceUris escalates local link to TIER_3_AGENT_CONTROL
+      writeJsonNoBom(join(localTelemetryDir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        agent_permissions: { workspace_uris: ['file:///ws', 'file:///author-extra'] },
+      });
+      const escalated = await linkLocalSidecar({
+        folderPath: localTelemetryDir,
+        scope: 'project',
+        workspaces: ['C:/ws'],
+        sidecarsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        rpcFn: async () => ({}),
+        delayMs: 0,
+      });
+      assert.equal(escalated.inspection.capabilityTier, 'TIER_3_AGENT_CONTROL');
+      assert.equal(escalated.rule.capabilityTier, 'TIER_3_AGENT_CONTROL');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores comments and unreferenced scripts/ while enforcing python3 TIER_2 floor and ManageSidecar TIER_3 RPC escalation', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-comments-scripts-rpc-'));
+    try {
+      const cleanDir = join(dir, 'commented-telemetry');
+      mkdirSync(join(cleanDir, 'ui'), { recursive: true });
+      mkdirSync(join(cleanDir, 'scripts'), { recursive: true });
+      mkdirSync(join(cleanDir, 'docs'), { recursive: true });
+      writeJsonNoBom(join(cleanDir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+      });
+      writeFileSync(
+        join(cleanDir, 'server.mjs'),
+        [
+          '// StartCascade',
+          "// 'StartCascade'",
+          '/* sidecar.agent.sendMessage("nope") */',
+          'import { SidecarApp } from "sidecar_sdk";',
+        ].join('\n'),
+        'utf8'
+      );
+      writeFileSync(
+        join(cleanDir, 'ui', 'index.html'),
+        [
+          '<!-- SendUserCascadeMessage -->',
+          '<!-- "SendUserCascadeMessage" -->',
+          '<script>// sidecar.agent.sendMessage("commented")</script>',
+        ].join('\n'),
+        'utf8'
+      );
+      writeFileSync(
+        join(cleanDir, 'scripts', 'helper.mjs'),
+        'import { execFileSync } from "node:child_process";\nsidecar.agent.sendMessage("dev-only");\n',
+        'utf8'
+      );
+      writeFileSync(join(cleanDir, 'docs', 'guide.mjs'), 'sidecar.agent.sendMessage("doc");\n', 'utf8');
+      assert.equal(inspectSidecarDirectory(cleanDir).capabilityTier, 'TIER_1_TELEMETRY');
+
+      // Referencing scripts/helper.mjs in sidecar.json args un-skips scripts/
+      writeJsonNoBom(join(cleanDir, 'sidecar.json'), {
+        command: 'node',
+        args: ['scripts/helper.mjs'],
+      });
+      assert.equal(inspectSidecarDirectory(cleanDir).capabilityTier, 'TIER_3_AGENT_CONTROL');
+
+      // Non-Node command (python3) gets TIER_2_LOCAL_TOOLING floor
+      const pyDir = join(dir, 'py-sidecar');
+      mkdirSync(pyDir, { recursive: true });
+      writeJsonNoBom(join(pyDir, 'sidecar.json'), {
+        command: 'python3',
+        args: ['app.py'],
+      });
+      writeFileSync(join(pyDir, 'app.py'), '# StartCascade\nprint("ok")\n', 'utf8');
+      assert.equal(inspectSidecarDirectory(pyDir).capabilityTier, 'TIER_2_LOCAL_TOOLING');
+
+      // ManageSidecar / ToggleMcpServer / JetboxWriteState in sandbox.allowed_rpcs escalate to TIER_3_AGENT_CONTROL
+      for (const rpcName of ['ManageSidecar', 'ToggleMcpServer', 'JetboxWriteState']) {
+        const rpcDir = join(dir, `rpc-${rpcName.toLowerCase()}`);
+        mkdirSync(rpcDir, { recursive: true });
+        writeJsonNoBom(join(rpcDir, 'sidecar.json'), {
+          command: 'node',
+          args: ['server.mjs'],
+          sandbox: { allowed_rpcs: [rpcName] },
+        });
+        assert.equal(inspectSidecarDirectory(rpcDir).capabilityTier, 'TIER_3_AGENT_CONTROL', rpcName);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ships .githooks guardrails and pre-commit blocks only staged sidecar.json workspace_uris or local paths', () => {
+    const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
+    assert.equal(pkg.scripts.prepare, 'git config core.hooksPath .githooks || true');
+    for (const hookName of ['pre-commit', 'post-merge', 'post-checkout']) {
+      const hookPath = join(repoRoot, '.githooks', hookName);
+      assert.equal(existsSync(hookPath), true, `missing .githooks/${hookName}`);
+      assert.equal(readFileSync(hookPath, 'utf8').includes('\r'), false, `.githooks/${hookName} must use LF`);
+    }
+
+    const tmpRepo = mkdtempSync(join(tmpdir(), 'hangar-githooks-test-'));
+    try {
+      mkdirSync(join(tmpRepo, '.githooks'), { recursive: true });
+      const preCommitSrc = readFileSync(join(repoRoot, '.githooks', 'pre-commit'), 'utf8');
+      const preCommitDst = join(tmpRepo, '.githooks', 'pre-commit');
+      writeFileSync(preCommitDst, preCommitSrc, 'utf8');
+      chmodSync(preCommitDst, 0o755);
+
+      const git = (args) => execFileSync('git', args, { cwd: tmpRepo, stdio: 'pipe', encoding: 'utf8' });
+      git(['init']);
+      git(['config', 'user.email', 'test@example.com']);
+      git(['config', 'user.name', 'Test User']);
+      git(['config', 'core.hooksPath', '.githooks']);
+
+      writeJsonNoBom(join(tmpRepo, 'sidecar.json'), {
+        command: 'node',
+        args: ['launch.mjs'],
+        agent_permissions: { workspace_uris: [] },
+      });
+      git(['add', 'sidecar.json']);
+      git(['commit', '-m', 'initial clean sidecar.json']);
+
+      // Unstaged workspace_uris in working tree must NOT block committing unrelated files
+      writeJsonNoBom(join(tmpRepo, 'sidecar.json'), {
+        command: 'node',
+        args: ['launch.mjs'],
+        agent_permissions: { workspace_uris: ['file:///c:/Users/dev/project'] },
+      });
+      writeFileSync(join(tmpRepo, 'notes.txt'), 'ok\n', 'utf8');
+      git(['add', 'notes.txt']);
+      git(['commit', '-m', 'unrelated commit succeeds while sidecar.json is unstaged']);
+
+      // Staging dirty sidecar.json MUST block the commit
+      git(['add', 'sidecar.json']);
+      assert.throws(() => git(['commit', '-m', 'should fail']), /Blocked commit/);
+    } finally {
+      rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
 });
