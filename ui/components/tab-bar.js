@@ -212,13 +212,16 @@
       ? getCachedLogoEl(`${opts.pane || 'single'}:${sc.sidecarId}`, sc.iconUrl, icon)
       : null;
     const pinSuffix = sc.isPinned ? ' · Pinned' : '';
+    const effectiveLabel = (!sc.isVirtual && !sc.isTerminal && !sc.isSideChat
+      ? ns.getChildDynamicTitle?.(sc.sidecarId)
+      : '') || sc.displayName;
     const title = sc.isTerminal
       ? `${sc.terminalId ? `${sc.displayName} (Terminal Session)` : 'Interactive Terminal'}${sc.isExternal ? ' · Opened outside Hangar (shared with Antigravity)' : ''}${pinSuffix}`
       : sc.isSideChat
         ? `${sc.displayName} (Tool-Enabled Side Question Threads)${pinSuffix}`
         : sc.isVirtual
           ? `${updCount > 0 ? `${sc.displayName} (${updCount} update${updCount === 1 ? '' : 's'} available)` : sc.displayName}${pinSuffix}`
-          : `${sc.displayName} (${badgeInfo.label} · ${sc.scope === 'global' ? 'Global' : 'Workspace'}${pinSuffix})`;
+          : `${effectiveLabel} (${badgeInfo.label} · ${sc.scope === 'global' ? 'Global' : 'Workspace'}${pinSuffix})`;
     const statusDot = sc.isTerminal
       ? ''
       : sc.isSideChat
@@ -236,7 +239,7 @@
       targetId,
       isPoppedTerm,
       displayName: sc.displayName,
-      label: sc.displayName,
+      label: effectiveLabel,
       icon,
       iconEl,
       iconSize: 16,
@@ -452,17 +455,37 @@
     const syncStrip = (stripEl, overBtn, list, actId, pane, onClick) => {
       const stripOpts = { ...baseOpts, pane, splitEnabled, onClick };
       const items = populateStrip(stripEl, list, actId, stripOpts) || [];
-      const closedItems = (closedTabs || []).map((sc) => buildStripItem(sc, actId, stripOpts));
+      if (overBtn) {
+        overBtn._hangarLatestOverflowLists = () => ({ open: list || [], closed: closedTabs || [] });
+      }
       scrollFn?.(
         stripEl,
         overBtn,
-        () => items,
+        () => (list || []).map((sc) => buildStripItem(sc, actId, stripOpts)) || items,
         onClick,
         tabOverflowPopoverEl,
-        () => closedItems,
+        () => (closedTabs || []).map((sc) => buildStripItem(sc, actId, stripOpts)),
         (sidecarId) => onContextAction?.({ action: 'reopen', sidecarId, pane }),
         { idDatasetKey: 'sidecarId' },
       );
+      if (overBtn && tabOverflowPopoverEl && !overBtn._hangarOverflowStampBound) {
+        overBtn._hangarOverflowStampBound = true;
+        overBtn.addEventListener?.('click', () => {
+          const { open = [], closed = [] } = overBtn._hangarLatestOverflowLists?.() || {};
+          const buttons = Array.from(tabOverflowPopoverEl.querySelectorAll?.('.agy-tab-overflow-item') || []);
+          const stamp = (btns, entries) => {
+            btns.forEach((btn, idx) => {
+              const sc = entries[idx];
+              if (!sc?.sidecarId) return;
+              if (btn.dataset && !btn.dataset.sidecarId) btn.dataset.sidecarId = sc.sidecarId;
+              if (!btn.getAttribute?.('data-sidecar-id')) btn.setAttribute?.('data-sidecar-id', sc.sidecarId);
+              btn._fallbackLabel = sc.displayName || sc.sidecarId;
+            });
+          };
+          stamp(buttons.filter((b) => !b.classList?.contains?.('is-hidden-tab')), open);
+          stamp(buttons.filter((b) => b.classList?.contains?.('is-hidden-tab')), closed);
+        });
+      }
     };
     if (!splitEnabled) {
       bottomTabBarEl?.classList.add('hidden');

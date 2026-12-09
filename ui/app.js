@@ -1,8 +1,16 @@
 /** @fileoverview Main Antigravity Hangar frontend state & event controller. */
 (function () {
   const ns = (window.Hangar = window.Hangar || {});
-  const urlParams = new URLSearchParams(window.location.search);
-  const hangarConversationId = urlParams.get('conversationId') || (window.parent !== window ? '_new' : '');
+  const sidecarCfg = window.__ANTIGRAVITY_SIDECAR_CONFIG__;
+  const urlParams = ns.getEffectiveSearchParams
+    ? ns.getEffectiveSearchParams()
+    : new URLSearchParams(
+        typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__
+          ? window.__ANTIGRAVITY_SIDECAR_SEARCH__
+          : window.location?.search || '',
+      );
+  const cfgConversationId = typeof sidecarCfg?.conversationId === 'string' ? sidecarCfg.conversationId : '';
+  const hangarConversationId = cfgConversationId || urlParams.get('conversationId') || (window.parent !== window ? '_new' : '');
   const state = {
     workspaceUris: [],
     activeWorkspace: { workspacePath: '', workspaceName: 'Detecting...' },
@@ -250,7 +258,7 @@
     }
   }
 
-  const createUrlSync = window.AgyShell?.createUrlSyncBridge || ns.createUrlSyncBridge;
+  const createUrlSync = ns.createUrlSyncBridge || window.AgyShell?.createUrlSyncBridge;
   const urlSync = typeof createUrlSync === 'function'
     ? createUrlSync({ onSubpathChange: handleHostSubpathChange })
     : {

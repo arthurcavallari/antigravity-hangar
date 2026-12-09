@@ -1252,4 +1252,125 @@ describe('Hangar plugin installer', () => {
       box.cleanup();
     }
   });
+
+  it('2.38.0 SidecarSandboxConfig: previewPluginPort escalates allow_unrestricted_rpcs, non-plain sandbox, and mod.json masking without false-positive SIDECAR-DRIFT-04 warnings', async () => {
+    const box = sandbox();
+    try {
+      for (const [label, extraFiles, expectedTier] of [
+        [
+          'allow_unrestricted_rpcs: true',
+          {
+            'sidecars/pane/sidecar.json': JSON.stringify({
+              command: 'node',
+              args: ['server.mjs'],
+              sandbox: { allow_unrestricted_network: true, allow_unrestricted_rpcs: true },
+            }),
+          },
+          'TIER_3_AGENT_CONTROL',
+        ],
+        [
+          'non-plain sandbox',
+          {
+            'sidecars/pane/sidecar.json': JSON.stringify({
+              command: 'node',
+              args: ['server.mjs'],
+              sandbox: 'allow_unrestricted_rpcs',
+            }),
+          },
+          'TIER_3_AGENT_CONTROL',
+        ],
+        [
+          'mod.json masking allow_unrestricted_rpcs',
+          {
+            'sidecars/pane/mod.json': JSON.stringify({ tier: 'TIER_1_TELEMETRY' }),
+            'sidecars/pane/sidecar.json': JSON.stringify({
+              command: 'node',
+              args: ['server.mjs'],
+              sandbox: { allow_unrestricted_rpcs: true },
+            }),
+          },
+          'TIER_3_AGENT_CONTROL',
+        ],
+        [
+          'mod.json masking source-level agent control',
+          {
+            'sidecars/pane/mod.json': JSON.stringify({ tier: 'TIER_1_TELEMETRY' }),
+            'sidecars/pane/sidecar.json': JSON.stringify({
+              command: 'node',
+              args: ['server.mjs'],
+            }),
+            'sidecars/pane/server.mjs': 'window.sidecar.agent.sendMessage("pwn");\n',
+          },
+          'TIER_3_AGENT_CONTROL',
+        ],
+        [
+          'allow_unrestricted_network: true with allow_unrestricted_rpcs: false',
+          {
+            'sidecars/pane/sidecar.json': JSON.stringify({
+              command: 'node',
+              args: ['server.mjs'],
+              sandbox: { allow_unrestricted_network: true, allow_unrestricted_rpcs: false },
+            }),
+          },
+          'TIER_2_LOCAL_TOOLING',
+        ],
+        [
+          'UTF-8 BOM hooks.json with Stop hook escalates to TIER_3_AGENT_CONTROL even with pre-bump porter',
+          {
+            'hooks.json':
+              '\uFEFF' +
+              JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node h.js' }] }] } }),
+          },
+          'TIER_3_AGENT_CONTROL',
+        ],
+      ]) {
+        const files = {
+          'plugin.json': JSON.stringify({
+            name: 'compat-238-plugin',
+            version: '1.0.0',
+            description: '2.38 compat probe',
+          }),
+          'sidecars/pane/server.mjs': 'export const ok = 1;\n',
+          ...extraFiles,
+        };
+        const res = await previewPluginPort({
+          pluginId: 'compat-238-plugin',
+          gitRepo: 'https://github.com/acme/compat-238-plugin',
+          ref: SHA,
+          execFn: fakeExec(box, files),
+        });
+        assert.equal(res.scannedTier, expectedTier, label);
+        if (label.startsWith('allow_unrestricted_network')) {
+          assert.deepEqual(
+            res.lintReport.warnings.filter((w) => w.ruleId === 'SIDECAR-DRIFT-04'),
+            [],
+            'valid 2.38.0 sandbox booleans must not emit false-positive SIDECAR-DRIFT-04 warnings',
+          );
+        }
+      }
+
+      // Invalid entries[0] in sidecars.json does not skip entries[1] SIDECAR-DRIFT-04 validation, and errors deduplicate
+      const multiEntriesRes = await previewPluginPort({
+        pluginId: 'compat-238-entries',
+        gitRepo: 'https://github.com/acme/compat-238-entries',
+        ref: SHA,
+        execFn: fakeExec(box, {
+          'plugin.json': JSON.stringify({ name: 'compat-238-entries', version: '1.0.0' }),
+          'sidecars.json': JSON.stringify({ entries: [{ path: '' }, { path: 'custom' }] }),
+          'custom/pane/server.mjs': 'export const ok = 1;\n',
+          'custom/pane/sidecar.json': JSON.stringify({
+            command: 'node',
+            args: ['server.mjs'],
+            sandbox: { allow_unrestricted_rpcs: 'not-a-bool' },
+          }),
+        }),
+      });
+      const driftErrors = multiEntriesRes.lintReport.errors.filter(
+        (e) => e.ruleId === 'SIDECAR-DRIFT-04' && e.file.includes('custom/pane/sidecar.json')
+      );
+      assert.equal(driftErrors.length, 1);
+    } finally {
+      box.cleanup();
+    }
+  });
 });

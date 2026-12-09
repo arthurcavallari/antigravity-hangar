@@ -295,7 +295,12 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
       els,
     });
 
-    const emit = (source, data) => msgListeners.forEach((fn) => fn({ source, data }));
+    const originFor = (source) =>
+      source === childWin ? 'http://127.0.0.1:51001' : (source === jetboxWin ? 'http://127.0.0.1:51000' : 'http://127.0.0.1:59999');
+    const emit = (source, data, ...rest) =>
+      msgListeners.forEach((fn) => fn({ source, origin: rest.length ? rest[0] : originFor(source), data }));
+    emit(childWin, { type: 'sidecar-key-event', payload: { key: 'b', ctrlKey: true } }, undefined); // VF-35: undefined origin rejected
+    emit(childWin, { type: 'sidecar-key-event', payload: { key: 'b', ctrlKey: true } }, 'null'); // VF-35: 'null' origin rejected
     emit(childWin, { type: 'sidecar-key-event', payload: { key: 'b', ctrlKey: true } });
     emit(childWin, { type: 'add-artifact-comment', payload: { filePath: '/plan.md', commentText: 'ok' } });
     emit(childWin, { type: 'request-credential-refresh' });
@@ -380,7 +385,12 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
       },
     });
 
-    const emit = (source, data) => msgListeners.forEach((fn) => fn({ source, data }));
+    const originFor = (source) =>
+      source === childWin ? 'http://127.0.0.1:51001' : (source === jetboxWin ? 'http://127.0.0.1:51000' : 'http://127.0.0.1:59999');
+    const emit = (source, data, ...rest) =>
+      msgListeners.forEach((fn) => fn({ source, origin: rest.length ? rest[0] : originFor(source), data }));
+    emit(childWin, { type: 'new-conversation' }, undefined);
+    emit(jetboxWin, { type: 'new-conversation' }, 'null');
     emit(childWin, { type: 'new-conversation' });
     emit(jetboxWin, { type: 'new-conversation' });
     emit({}, { type: 'new-conversation' });
@@ -734,5 +744,507 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
       staleBoot.document.querySelector('.agy-tab.active[data-sidecar-id]')?.dataset?.sidecarId,
       'context-monitor',
     );
+  });
+
+  it('2.38.0 set-tab-title & sidecarViewLink: scopes child set-tab-title to Hangar sub-tabs without posting to window.parent, and relays sidecarViewLink', () => {
+    const parentPosted = [];
+    const msgListeners = [];
+    const tabLabelEl = { textContent: 'Context Monitor' };
+    const tabEl = {
+      dataset: { sidecarId: 'cm' },
+      _sc: { sidecarId: 'cm', displayName: 'Context Monitor' },
+      querySelector: (sel) => (sel === '.agy-tab-label' ? tabLabelEl : null),
+    };
+    const document = {
+      createElement: () => ({ ...fakeElement(), contentWindow: {}, addEventListener() {}, remove() {} }),
+      querySelectorAll: (sel) => (sel === '.agy-tab[data-sidecar-id]' ? [tabEl] : []),
+    };
+    const window = {
+      innerHeight: 800,
+      parent: { postMessage: (d) => parentPosted.push(d) },
+      addEventListener: (ev, fn) => {
+        if (ev === 'message') msgListeners.push(fn);
+      },
+    };
+    const ctx = vm.createContext({ window, document, URL });
+    for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js']) {
+      vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
+    }
+    window.Hangar.initPostMessageRelayBridge();
+    const childWin = {};
+    document.createElement = () => ({ ...fakeElement(), contentWindow: childWin, addEventListener() {}, remove() {} });
+    const els = {
+      mainViewport: fakeElement(),
+      splitDividerGroup: fakeElement(),
+      storeView: fakeElement(),
+      emptyTopState: fakeElement(),
+      emptyDeckState: fakeElement(),
+    };
+    window.Hangar.reconcileIframeDeck({
+      state: {
+        layout: { pinnedTopSidecarId: 'cm', topSplitTabIds: ['cm'] },
+        sidecars: [
+          {
+            sidecarId: 'cm',
+            displayName: 'Context Monitor',
+            matchesWorkspace: true,
+            isRunning: true,
+            iframeUrl: 'http://127.0.0.1:51001/',
+          },
+        ],
+      },
+      els,
+    });
+
+    const emit = (source, data, ...rest) =>
+      msgListeners.forEach((fn) => fn({ source, origin: rest.length ? rest[0] : 'http://127.0.0.1:51001', data }));
+    emit(childWin, { type: 'set-tab-title', payload: { title: 'Spoofed Undefined' } }, undefined);
+    assert.equal(window.Hangar.getChildDynamicTitle('cm'), '');
+    emit(childWin, { type: 'set-tab-title', payload: { title: 'CM · 84% Budget' } });
+    assert.equal(window.Hangar.getChildDynamicTitle('cm'), 'CM · 84% Budget');
+    assert.equal(tabLabelEl.textContent, 'CM · 84% Budget');
+    assert.equal(parentPosted.length, 0, 'child set-tab-title must NOT overwrite Hangar Aux Pane tab title');
+
+    emit(childWin, { type: 'set-tab-title', payload: { title: null } });
+    assert.equal(window.Hangar.getChildDynamicTitle('cm'), '');
+    assert.equal(tabLabelEl.textContent, 'Context Monitor');
+
+    // add-artifact-comment preserves 2.38.0 sidecarViewLink when relayed to window.parent
+    emit(childWin, {
+      type: 'add-artifact-comment',
+      payload: {
+        uri: 'file:///spec.md',
+        selection: { content: 'section 2' },
+        comment: 'check section 2',
+        pageTitle: 'Spec',
+        sidecarViewLink: 'sidecar://notes/spec',
+      },
+    });
+      assert.deepEqual(JSON.parse(JSON.stringify(parentPosted)), [
+      {
+        type: 'add-artifact-comment',
+        payload: {
+          uri: 'file:///spec.md',
+          selection: { content: 'section 2' },
+          comment: 'check section 2',
+          pageTitle: 'Spec',
+          sidecarViewLink: 'sidecar://notes/spec',
+        },
+      },
+    ]);
+  });
+
+  it('2.38.0 iframe security, tab sync, restart reset, and SafeContentFrame config discovery', () => {
+    const parentPosted = [];
+    const msgListeners = [];
+    const tabLabelEl = { textContent: 'Context Monitor' };
+    const overflowTitleEl = { textContent: 'Context Monitor' };
+    const tabEl = {
+      dataset: { sidecarId: 'cm' },
+      title: 'Context Monitor (Running · Global)',
+      _sc: { sidecarId: 'cm', displayName: 'Context Monitor', statusBadge: 'RUNNING', isRunning: true, scope: 'global' },
+      _item: { id: 'cm', displayName: 'Context Monitor', label: 'Context Monitor', title: 'Context Monitor (Running · Global)' },
+      setAttribute(k, v) {
+        if (k === 'title') this.title = v;
+      },
+      querySelector: (sel) => (sel === '.agy-tab-label' ? tabLabelEl : null),
+    };
+    const overflowEl = {
+      dataset: { sidecarId: 'cm' },
+      querySelector: (sel) => (sel.includes('.agy-tab-overflow-item-title') ? overflowTitleEl : null),
+    };
+    const document = {
+      createElement: () => ({ ...fakeElement(), contentWindow: {}, addEventListener() {}, remove() {} }),
+      querySelectorAll: (sel) => {
+        if (sel === '.agy-tab[data-sidecar-id]') return [tabEl];
+        if (sel.includes('.agy-tab-overflow-item')) return [overflowEl];
+        return [];
+      },
+      addEventListener() {},
+      documentElement: fakeElement(),
+      getElementById: () => fakeElement(),
+    };
+    const window = {
+      innerHeight: 800,
+      location: { href: 'http://127.0.0.1:52310/', origin: 'http://127.0.0.1:52310', search: '' },
+      __ANTIGRAVITY_SIDECAR_CONFIG__: {
+        token: 'safe-hangar-tok',
+        conversationId: 'conv-hangar-238',
+        remoteHost: true,
+      },
+      parent: { postMessage: (d) => parentPosted.push(d) },
+      addEventListener: (ev, fn) => {
+        if (ev === 'message') msgListeners.push(fn);
+      },
+    };
+    const ctx = vm.createContext({ window, document, URL, URLSearchParams, setInterval: () => 0, clearInterval() {} });
+    for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js']) {
+      vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
+    }
+    assert.equal(window.Hangar.getUiToken(), 'safe-hangar-tok');
+
+    window.Hangar.initPostMessageRelayBridge();
+    const childWin = {};
+    let createdFrame = null;
+    document.createElement = () => {
+      createdFrame = { ...fakeElement(), contentWindow: childWin, addEventListener() {}, remove() {} };
+      return createdFrame;
+    };
+    const els = {
+      mainViewport: fakeElement(),
+      splitDividerGroup: fakeElement(),
+      storeView: fakeElement(),
+      emptyTopState: fakeElement(),
+      emptyDeckState: fakeElement(),
+    };
+    window.Hangar.reconcileIframeDeck({
+      state: {
+        layout: { pinnedTopSidecarId: 'cm', topSplitTabIds: ['cm'] },
+        sidecars: [
+          {
+            sidecarId: 'cm',
+            displayName: 'Context Monitor',
+            matchesWorkspace: true,
+            isRunning: true,
+            startTimeMs: '1000',
+            iframeUrl: 'http://127.0.0.1:51001/',
+          },
+        ],
+      },
+      els,
+    });
+
+    const emit = (source, origin, data) => msgListeners.forEach((fn) => fn({ source, origin, data }));
+
+    // Cross-origin, missing-origin, or opaque-origin messages from a navigated child frame are rejected
+    for (const untrustedOrigin of [undefined, '', 'https://evil.example', 'null', 'http://127.0.0.1:59999']) {
+      emit(childWin, untrustedOrigin, { type: 'set-tab-title', payload: { title: 'Spoofed' } });
+      emit(childWin, untrustedOrigin, {
+        type: 'add-artifact-comment',
+        payload: { uri: 'file:///x.md', selection: 'L1', comment: 'spoof' },
+      });
+    }
+    assert.equal(window.Hangar.getChildDynamicTitle('cm'), '');
+    assert.equal(parentPosted.length, 0);
+
+    // Matching origin updates label, _item.label, tooltip title, and overflow item
+    emit(childWin, 'http://127.0.0.1:51001', { type: 'set-tab-title', payload: { title: 'CM · 91%' } });
+    assert.equal(window.Hangar.getChildDynamicTitle('cm'), 'CM · 91%');
+    assert.equal(tabLabelEl.textContent, 'CM · 91%');
+    assert.equal(tabEl._item.label, 'CM · 91%');
+    assert.equal(tabEl.title, 'CM · 91% (Running · Global)');
+    assert.equal(overflowTitleEl.textContent, 'CM · 91%');
+
+    // add-artifact-comment forwards selection + sidecarViewLink from matching origin
+    emit(childWin, 'http://127.0.0.1:51001', {
+      type: 'add-artifact-comment',
+      payload: {
+        uri: 'file:///spec.md',
+        selection: { content: 'lines 10-14' },
+        comment: 'verify selection',
+        sidecarViewLink: 'sidecar://notes/spec',
+      },
+    });
+    assert.equal(parentPosted.length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(parentPosted[0].payload.selection)), { content: 'lines 10-14' });
+
+    // Non-loopback loadedUrl cannot bypass isTrustedSidecarOrigin even when event.origin === expected
+    createdFrame.dataset.loadedUrl = 'https://evil.example/ui';
+    emit(childWin, 'https://evil.example', {
+      type: 'add-artifact-comment',
+      payload: { uri: 'file:///evil.md', selection: { content: 'x' }, comment: 'bypass' },
+    });
+    assert.equal(parentPosted.length, 1, 'non-loopback origin must never be relayed even if loadedUrl matches');
+    createdFrame.dataset.loadedUrl = 'http://127.0.0.1:51001/';
+
+    // Same-port restart (startTimeMs changes from 1000 -> 2000) clears dynamic title and reloads iframe
+    createdFrame.src = 'about:stale';
+    window.Hangar.reconcileIframeDeck({
+      state: {
+        layout: { pinnedTopSidecarId: 'cm', topSplitTabIds: ['cm'] },
+        sidecars: [
+          {
+            sidecarId: 'cm',
+            displayName: 'Context Monitor',
+            matchesWorkspace: true,
+            isRunning: true,
+            startTimeMs: '2000',
+            iframeUrl: 'http://127.0.0.1:51001/',
+          },
+        ],
+      },
+      els,
+    });
+    assert.equal(window.Hangar.getChildDynamicTitle('cm'), '');
+    assert.equal(overflowTitleEl.textContent, 'Context Monitor');
+    assert.equal(createdFrame.src, 'http://127.0.0.1:51001/');
+
+    // app.js resolves hangarConversationId from __ANTIGRAVITY_SIDECAR_CONFIG__ when location.search is empty
+    let subscribedConvId = '';
+    document.getElementById = () => null;
+    window.Hangar.subscribeStateSyncEvents = ({ getConversationId }) => {
+      subscribedConvId = getConversationId();
+    };
+    window.Hangar.apiCall = async () => ({});
+    vm.runInContext(readFileSync(join(UI_DIR, 'app.js'), 'utf8'), ctx, { filename: 'app.js' });
+    assert.equal(subscribedConvId, 'conv-hangar-238');
+  });
+
+  it('2.38.0 pre-publish 1.11.1 /shell.js + Linkedom overflow: SafeContentFrame blob works with bundled shell.js and hidden-tab overflow stamping stays aligned', async () => {
+    const { AGY_CLIENT_JS } = await import('antigravity-sidecar-kit/shell');
+    const { buildAgyUiJs } = await import('antigravity-sidecar-kit/ui');
+    const { parseHTML } = await import('linkedom');
+
+    const html = readFileSync(join(UI_DIR, 'index.html'), 'utf8');
+    const { window: win, document: doc } = parseHTML(html);
+    Object.defineProperty(win, 'location', {
+      value: {
+        href: 'blob:https://abc.scf.usercontent.goog/550e8400-e29b-41d4-a716-446655440000',
+        origin: 'https://abc.scf.usercontent.goog',
+        protocol: 'blob:',
+        search: '',
+      },
+      configurable: true,
+    });
+    Object.defineProperty(doc, 'readyState', { value: 'complete', configurable: true });
+    Object.defineProperty(doc, 'hidden', { value: false, configurable: true });
+    Object.defineProperty(win, 'parent', { value: { postMessage() {} }, configurable: true });
+    win.__ANTIGRAVITY_SIDECAR_CONFIG__ = {
+      token: 'hangar-blob-tok-238',
+      conversationId: 'conv-hangar-blob',
+      remoteHost: true,
+    };
+    win.__ANTIGRAVITY_SIDECAR_SEARCH__ = '?urlSync=1&initSubpath=extensions%2Fdiscover';
+
+    const sseUrls = [];
+    win.EventSource = class {
+      constructor(u) {
+        sseUrls.push(u);
+      }
+      addEventListener() {}
+      close() {}
+    };
+    win.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        sidecars: [
+          { sidecarId: 'cm', displayName: 'Context Monitor', statusBadge: 'RUNNING', isRunning: true, matchesWorkspace: true, scope: 'global' },
+          { sidecarId: 'porter', displayName: 'Plugin Porter', statusBadge: 'RUNNING', isRunning: true, matchesWorkspace: true, scope: 'global' },
+        ],
+        layout: {
+          closedTabIds: ['porter'],
+          workspaceLayouts: {
+            'conv:conv-hangar-blob': {
+              pinnedTopSidecarId: 'cm',
+              topSplitTabIds: ['cm'],
+              closedTabIds: ['porter'],
+            },
+          },
+        },
+        terminals: [],
+        plugins: [],
+      }),
+    });
+
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      location: win.location,
+      URL,
+      URLSearchParams,
+      EventSource: win.EventSource,
+      fetch: win.fetch,
+      CustomEvent: win.CustomEvent,
+      HTMLElement: win.HTMLElement,
+      sessionStorage: { getItem: () => '', setItem() {}, removeItem() {} },
+      localStorage: { getItem: () => '', setItem() {}, removeItem() {} },
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 0,
+      clearInterval() {},
+      requestAnimationFrame: (fn) => fn(),
+      console,
+    });
+    vm.runInContext(AGY_CLIENT_JS, ctx, { filename: 'shell.js' });
+    vm.runInContext(buildAgyUiJs('all'), ctx, { filename: 'ui.js' });
+    let activeSubTab = 'installed';
+    win.Hangar = {
+      setExtensionsSubTab: (sub) => { activeSubTab = sub; },
+      getExtensionsSubTab: () => activeSubTab,
+    };
+    for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js', 'components/layout-controller.js', 'app.js']) {
+      vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
+    }
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(win.Hangar.getUiToken(), 'hangar-blob-tok-238');
+    assert.equal(activeSubTab, 'discover', 'createUrlSyncBridge must decode initSubpath from __ANTIGRAVITY_SIDECAR_SEARCH__ even with 1.11.1 /shell.js');
+    assert.equal(sseUrls.length, 1, 'subscribeStateSyncEvents must connect in blob: SafeContentFrame even with 1.11.1 /shell.js');
+    assert.match(sseUrls[0], /token=hangar-blob-tok-238/);
+    assert.match(sseUrls[0], /conversationId=conv-hangar-blob/);
+
+    // Non-overflowing strip with 1 hidden tab ('porter'): clicking #top-overflow-btn stamps 'porter', NOT 'cm'
+    const topOverBtn = doc.getElementById('top-overflow-btn');
+    const pop = doc.getElementById('tab-overflow-popover');
+    topOverBtn.dispatchEvent(new win.Event('click', { bubbles: true }));
+    const hiddenBtn = pop.querySelector('.agy-tab-overflow-item.is-hidden-tab');
+    assert.ok(hiddenBtn, 'hidden tab rendered in overflow popover');
+    assert.equal(hiddenBtn.getAttribute('data-sidecar-id'), 'porter');
+    assert.equal(hiddenBtn._fallbackLabel, 'Plugin Porter');
+
+    // notifyAgent falls back to __ANTIGRAVITY_SIDECAR_CONFIG__.conversationId when window.sidecar is absent
+    const notifyBodies = [];
+    const origFetch = win.fetch;
+    win.fetch = async (u, init) => {
+      if (String(u).includes('/api/notify')) {
+        notifyBodies.push(JSON.parse(init?.body || '{}'));
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return origFetch(u, init);
+    };
+    ctx.fetch = win.fetch;
+    await win.Hangar.notifyAgent('hello from 2.38 blob');
+    assert.equal(notifyBodies[0]?.conversationId, 'conv-hangar-blob');
+
+    // PatchedES (readyState === 2) in SafeContentFrame never triggers POST ./api/events/close
+    let closePosted = false;
+    win.EventSource = function PatchedES() {
+      return { readyState: 2, close() {}, addEventListener() {} };
+    };
+    ctx.EventSource = win.EventSource;
+    win.fetch = async (u, init) => {
+      if (String(u).includes('/close')) closePosted = true;
+      return origFetch(u, init);
+    };
+    ctx.fetch = win.fetch;
+    const deadSub = win.Hangar.subscribeStateSyncEvents({ onStateEvent() {} });
+    deadSub.close();
+    assert.equal(closePosted, false);
+    delete globalThis.Hangar;
+    delete globalThis.AgyShell;
+    delete globalThis.AgyUI;
+  });
+
+  it('VF-23: reconcileIframeDeck prunes orphaned iframes and childDynamicTitles when sidecars disappear from state.sidecars', () => {
+    const msgListeners = [];
+    const createdFrames = [];
+    const document = {
+      createElement() {
+        const frame = {
+          ...fakeElement(),
+          contentWindow: { postMessage() {} },
+          removed: false,
+          addEventListener() {},
+          remove() {
+            this.removed = true;
+          },
+        };
+        createdFrames.push(frame);
+        return frame;
+      },
+      querySelectorAll: () => [],
+    };
+    const window = {
+      innerHeight: 800,
+      location: { origin: 'http://127.0.0.1:51000', href: 'http://127.0.0.1:51000/', search: '' },
+      addEventListener: (ev, fn) => {
+        if (ev === 'message') msgListeners.push(fn);
+      },
+    };
+    const ctx = vm.createContext({ window, document, URL });
+    for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js']) {
+      vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
+    }
+    window.Hangar.initPostMessageRelayBridge();
+    const els = {
+      mainViewport: fakeElement(),
+      splitDividerGroup: fakeElement(),
+      storeView: fakeElement(),
+      emptyTopState: fakeElement(),
+      emptyDeckState: fakeElement(),
+    };
+    window.Hangar.reconcileIframeDeck({
+      state: {
+        layout: { pinnedTopSidecarId: 'ephemeral-plug/pane', topSplitTabIds: ['ephemeral-plug/pane'] },
+        sidecars: [
+          {
+            sidecarId: 'ephemeral-plug/pane',
+            displayName: 'Ephemeral Pane',
+            matchesWorkspace: true,
+            isRunning: true,
+            iframeUrl: 'http://127.0.0.1:51077/',
+          },
+          {
+            sidecarId: 'keep-alive',
+            displayName: 'Keep Alive',
+            matchesWorkspace: true,
+            isRunning: true,
+            iframeUrl: 'http://127.0.0.1:51078/',
+          },
+        ],
+      },
+      els,
+    });
+    assert.equal(createdFrames.length, 2);
+    const [ephemeralFrame, keepFrame] = createdFrames;
+    msgListeners.forEach((fn) =>
+      fn({
+        source: ephemeralFrame.contentWindow,
+        origin: 'http://127.0.0.1:51077',
+        data: { type: 'set-tab-title', payload: { title: 'Ephemeral · Active' } },
+      }),
+    );
+    assert.equal(window.Hangar.getChildDynamicTitle('ephemeral-plug/pane'), 'Ephemeral · Active');
+
+    // Sidecar is uninstalled and disappears completely from state.sidecars
+    window.Hangar.reconcileIframeDeck({
+      state: {
+        layout: { pinnedTopSidecarId: 'keep-alive', topSplitTabIds: ['keep-alive'] },
+        sidecars: [
+          {
+            sidecarId: 'keep-alive',
+            displayName: 'Keep Alive',
+            matchesWorkspace: true,
+            isRunning: true,
+            iframeUrl: 'http://127.0.0.1:51078/',
+          },
+        ],
+      },
+      els,
+    });
+    assert.equal(ephemeralFrame.removed, true, 'uninstalled sidecar iframe must be removed from DOM');
+    assert.equal(keepFrame.removed, false, 'remaining sidecar iframe stays mounted');
+    assert.equal(window.Hangar.getChildDynamicTitle('ephemeral-plug/pane'), '', 'dynamic title must be pruned');
+  });
+
+  it('defaults Hangar.subscribeStateSyncEvents to immediate: true when delegating to a 2.38.0 AgyShell implementation', () => {
+    const seenOpts = [];
+    const window = {
+      location: { origin: 'http://127.0.0.1:51000', href: 'http://127.0.0.1:51000/', search: '' },
+      AgyShell: {
+        setTabTitle: () => true,
+        subscribeStateSyncEvents: (optionsOrFn, maybeOpts) => {
+          const resolved =
+            typeof optionsOrFn === 'function'
+              ? { ...maybeOpts, onStateEvent: optionsOrFn }
+              : optionsOrFn || {};
+          seenOpts.push(resolved);
+          return { close() {}, isVisible: () => true };
+        },
+      },
+    };
+    const ctx = vm.createContext({ window, document: { querySelectorAll: () => [] }, URL });
+    vm.runInContext(readFileSync(join(UI_DIR, 'core.js'), 'utf8'), ctx, { filename: 'core.js' });
+
+    window.Hangar.subscribeStateSyncEvents({ onStateEvent() {} });
+    window.Hangar.subscribeStateSyncEvents(() => {}, { pauseWhenHidden: false });
+    window.Hangar.subscribeStateSyncEvents({ immediate: false, onStateEvent() {} });
+
+    assert.equal(seenOpts.length, 3);
+    assert.equal(seenOpts[0].immediate, true);
+    assert.equal(seenOpts[1].immediate, true);
+    assert.equal(seenOpts[1].pauseWhenHidden, false);
+    assert.equal(seenOpts[2].immediate, false, 'caller-specified immediate: false must still be respected');
   });
 });

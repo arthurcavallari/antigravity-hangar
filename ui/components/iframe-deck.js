@@ -2,11 +2,13 @@
 (function () {
   const ns = (window.Hangar = window.Hangar || {});
   const deckFrames = new Map();
+  const childDynamicTitles = new Map();
   let latestThemeEvent = null;
   let latestWorkspaceEvent = null;
   let lastConfigThemeSig = '';
   let hasLiveHostTheme = false;
   ns.getLatestThemeEvent = () => latestThemeEvent;
+  ns.getChildDynamicTitle = (sidecarId) => childDynamicTitles.get(sidecarId) || '';
   ns.VISIBILITY_MESSAGE_TYPE = 'sidecar-visibility';
 
   function broadcastToChildFrames(messageData) {
@@ -100,21 +102,93 @@
     'request-credential-refresh',
   ]);
 
-  const isFromChildFrame = (src) => {
-    if (!src) return false;
-    if ([...deckFrames.values()].some((f) => f.contentWindow === src)) return true;
+  const findDeckSidecarByWindow = (src) => {
+    if (!src) return null;
+    for (const [id, frame] of deckFrames.entries()) {
+      if (frame.contentWindow === src) return { id, frame };
+    }
+    return null;
+  };
+
+  const findChildFrameByWindow = (src) => {
+    if (!src) return null;
+    const deckMatch = findDeckSidecarByWindow(src);
+    if (deckMatch) return deckMatch.frame;
     const extra = typeof document.querySelectorAll === 'function'
       ? document.querySelectorAll('iframe.child-sidecar-frame, iframe.term-jetbox-frame, iframe.term-sidechat-frame')
       : [];
-    return [...extra].some((f) => f.contentWindow === src);
+    return [...extra].find((f) => f.contentWindow === src) || null;
+  };
+
+  const isTrustedChildFrameEvent = (event, frame) => {
+    const origin = event?.origin;
+    if (typeof origin !== 'string' || !origin || origin === 'null') return false;
+    if (ns.isTrustedSidecarOrigin && !ns.isTrustedSidecarOrigin(origin)) return false;
+    const rawSrc = frame?.dataset?.loadedUrl || frame?.src || frame?.getAttribute?.('src') || '';
+    if (rawSrc) {
+      try {
+        const expected = new URL(rawSrc, window.location?.href || 'http://127.0.0.1').origin;
+        if (expected && expected !== 'null') return origin === expected;
+      } catch {
+        /* fall through to trusted sidecar origin check */
+      }
+    }
+    return Boolean(ns.isTrustedSidecarOrigin ? ns.isTrustedSidecarOrigin(origin) : false);
+  };
+
+  const syncSidecarTabDomTitle = (childId, cleanTitle) => {
+    let fallbackLabel = childId;
+    for (const el of document.querySelectorAll?.('.agy-tab[data-sidecar-id]') || []) {
+      const id = el.dataset?.sidecarId || el.getAttribute?.('data-sidecar-id') || '';
+      if (id !== childId) continue;
+      const sc = el._sc;
+      const fallback = sc?.displayName || el._item?.displayName || childId;
+      fallbackLabel = fallback;
+      const nextLabel = cleanTitle || fallback;
+      const lbl = el.querySelector?.('.agy-tab-label');
+      if (lbl) lbl.textContent = nextLabel;
+      const badgeInfo = sc ? ns.formatStatusBadge?.(sc.statusBadge, sc.isRunning, sc.isErrored) : null;
+      const pinSuffix = sc?.isPinned ? ' · Pinned' : '';
+      const nextTitle = sc && badgeInfo
+        ? `${nextLabel} (${badgeInfo.label} · ${sc.scope === 'global' ? 'Global' : 'Workspace'}${pinSuffix})`
+        : nextLabel;
+      el.title = nextTitle;
+      el.setAttribute?.('title', nextTitle);
+      if (el._item && typeof el._item === 'object') {
+        el._item.label = nextLabel;
+        el._item.title = nextTitle;
+      }
+    }
+    for (const ov of document.querySelectorAll?.('.agy-tab-overflow-item[data-sidecar-id], .agy-tab-overflow-item[data-tab-id]') || []) {
+      const ovId = ov.dataset?.sidecarId || ov.dataset?.tabId || ov.getAttribute?.('data-sidecar-id') || ov.getAttribute?.('data-tab-id') || '';
+      if (ovId !== childId) continue;
+      const ovLbl = ov.querySelector?.('.agy-tab-overflow-item-title, .agy-tab-label');
+      if (ovLbl) ovLbl.textContent = cleanTitle || ov._fallbackLabel || fallbackLabel;
+    }
   };
 
   ns.initPostMessageRelayBridge = function initPostMessageRelayBridge() {
     window.addEventListener('message', (event) => {
       const type = event.data?.type;
       if (!type) return;
+      if (type === 'set-tab-title') {
+        const deckMatch = findDeckSidecarByWindow(event.source);
+        if (!deckMatch || !isTrustedChildFrameEvent(event, deckMatch.frame)) return;
+        const childId = deckMatch.id;
+        const rawTitle = event.data?.payload?.title;
+        const cleanTitle = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 200) : '';
+        if (cleanTitle) childDynamicTitles.set(childId, cleanTitle);
+        else childDynamicTitles.delete(childId);
+        syncSidecarTabDomTitle(childId, cleanTitle);
+        return;
+      }
       const isChildHostRelay = CHILD_HOST_RELAY_TYPES.has(type);
-      if (isChildHostRelay ? !isFromChildFrame(event.source) : !ns.isHostMessage(event.source)) return;
+      if (isChildHostRelay) {
+        const childFrame = findChildFrameByWindow(event.source);
+        if (!childFrame || !isTrustedChildFrameEvent(event, childFrame)) return;
+      } else if (!ns.isHostMessage(event.source)) {
+        return;
+      }
       if (type === 'theme-change' && event.data?.payload) {
         ns.applyThemePayload(event.data.payload, true);
       } else if (type === 'workspace-change') {
@@ -300,10 +374,22 @@
     }
     const topSlotId = splitEnabled ? activeTopId : activeSingleId;
     const bottomSlotId = splitEnabled ? state.bottomActiveTabId : '';
+    const presentSidecarIds = new Set((state.sidecars || []).map((s) => s.sidecarId));
+    for (const [id, frame] of [...deckFrames.entries()]) {
+      if (!presentSidecarIds.has(id)) {
+        frame?.remove();
+        deckFrames.delete(id);
+        childDynamicTitles.delete(id);
+      }
+    }
+    for (const id of [...childDynamicTitles.keys()]) {
+      if (!presentSidecarIds.has(id)) childDynamicTitles.delete(id);
+    }
     for (const sc of state.sidecars || []) {
       if (!openSidecarIds.has(sc.sidecarId) || !sc.isRunning || !sc.iframeUrl) {
         deckFrames.get(sc.sidecarId)?.remove();
         deckFrames.delete(sc.sidecarId);
+        childDynamicTitles.delete(sc.sidecarId);
         continue;
       }
       const sanitizeFrameUrl = (raw = '') => {
@@ -317,6 +403,7 @@
       };
       const cleanIframeUrl = sanitizeFrameUrl(sc.iframeUrl);
       const baseKey = stripConversationParam(cleanIframeUrl);
+      const restartSig = sc.startTimeMs !== undefined && sc.startTimeMs !== null ? String(sc.startTimeMs) : '';
       const frameTitle = `${sc.displayName || sc.sidecarId} Sidecar`;
       let frame = deckFrames.get(sc.sidecarId);
       if (!frame) {
@@ -328,7 +415,7 @@
         });
         frame.setAttribute?.('title', frameTitle);
         if (ns.SIDECAR_IFRAME_ALLOW) frame.setAttribute?.('allow', ns.SIDECAR_IFRAME_ALLOW);
-        Object.assign(frame.dataset, { sidecarId: sc.sidecarId, baseKey, loadedUrl: cleanIframeUrl });
+        Object.assign(frame.dataset, { sidecarId: sc.sidecarId, baseKey, loadedUrl: cleanIframeUrl, restartSig });
         frame.addEventListener('load', () => {
           if (latestThemeEvent) frame.contentWindow?.postMessage(latestThemeEvent, '*');
           if (latestWorkspaceEvent) frame.contentWindow?.postMessage(latestWorkspaceEvent, '*');
@@ -341,8 +428,14 @@
           frame.title = frameTitle;
           frame.setAttribute?.('title', frameTitle);
         }
-        if (frame.dataset.baseKey !== baseKey) {
-          Object.assign(frame.dataset, { baseKey, loadedUrl: cleanIframeUrl });
+        const didRestartOnSamePort = Boolean(restartSig && frame.dataset.restartSig && frame.dataset.restartSig !== restartSig);
+        if (restartSig && !frame.dataset.restartSig) {
+          frame.dataset.restartSig = restartSig;
+        }
+        if (frame.dataset.baseKey !== baseKey || didRestartOnSamePort) {
+          childDynamicTitles.delete(sc.sidecarId);
+          syncSidecarTabDomTitle(sc.sidecarId, '');
+          Object.assign(frame.dataset, { baseKey, loadedUrl: cleanIframeUrl, restartSig });
           frame.src = cleanIframeUrl;
         } else if (frame.dataset.loadedUrl !== cleanIframeUrl) {
           frame.dataset.loadedUrl = cleanIframeUrl;

@@ -81,6 +81,29 @@ describe('Hangar multi-sidecar plugin discovery and security sanitization', () =
       assert.equal(singleEntries[0].parentPluginId, 'single-root');
       assert.equal(singleEntries[0].sidecarDir, singleRootDir);
       assert.equal(singleEntries[0].config.displayName, 'Single Root Sidecar');
+
+      // VF-32 + VF-05: .antigravity-plugin/plugin.json#sidecars runtime discovery parity
+      const agyManifestDir = join(tmp, 'agy-manifest-multi');
+      mkdirSync(join(agyManifestDir, '.antigravity-plugin'), { recursive: true });
+      mkdirSync(join(agyManifestDir, 'panes', 'gamma'), { recursive: true });
+      writeFileSync(
+        join(agyManifestDir, '.antigravity-plugin', 'plugin.json'),
+        JSON.stringify({
+          name: 'agy-manifest-multi',
+          sidecars: ['./panes/gamma'],
+        }),
+        'utf8'
+      );
+      writeFileSync(
+        join(agyManifestDir, 'panes', 'gamma', 'sidecar.json'),
+        JSON.stringify({ displayName: 'Gamma Pane', hasWebUi: true }),
+        'utf8'
+      );
+      const agyManifestEntries = discoverPluginSidecarEntries(agyManifestDir);
+      assert.equal(agyManifestEntries.length, 1);
+      assert.equal(agyManifestEntries[0].id, 'agy-manifest-multi/gamma');
+      assert.equal(agyManifestEntries[0].pluginName, 'agy-manifest-multi');
+      assert.equal(agyManifestEntries[0].config.displayName, 'Gamma Pane');
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
