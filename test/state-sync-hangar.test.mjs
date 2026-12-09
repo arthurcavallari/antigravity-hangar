@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { createShellClientHandler, createShellCssHandler } from 'antigravity-sidecar-kit/server';
-import { fetchHangarState } from '../lib/state-orchestrator.mjs';
+import { enrichSidecarList, fetchHangarState } from '../lib/state-orchestrator.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -655,5 +655,166 @@ describe('Hangar launch.mjs, AGY shell contrast engine, StateSync routes, and Fi
     const sendMsg = apis.get('/_sidecar/send-message').get('POST');
     await sendMsg({ conversationId: '28437aa2-d74e-4f16-b905-941ecdd12118', message: '-hello', title: 'Alert' });
     assert.deepEqual(calls.at(-1).args, ['send-message', '--title', 'Alert', '--', '28437aa2-d74e-4f16-b905-941ecdd12118', '-hello']);
+  });
+
+  it('VF-45, VF-22 & VF-34: omits null startTimeMs, preserves explicit _new notifyAgent under kit 1.11.1, and hardens blob SSE EventSource/visibility', async () => {
+    // 1. VF-45: startTimeMs: null never serializes as "undefined"
+    const enriched = enrichSidecarList([
+      { sidecarId: 'null-start', status: 'SIDECAR_STATUS_RUNNING', startTimeMs: null },
+      { sidecarId: 'snake-fallback', status: 'SIDECAR_STATUS_RUNNING', startTimeMs: null, start_time_ms: 1700000123 },
+    ]);
+    const nullStartSc = enriched.find((s) => s.sidecarId === 'null-start');
+    const snakeStartSc = enriched.find((s) => s.sidecarId === 'snake-fallback');
+    assert.equal('startTimeMs' in nullStartSc, false, 'null startTimeMs must be omitted rather than serialized as "undefined"');
+    assert.equal(snakeStartSc.startTimeMs, '1700000123');
+
+    // 2. VF-22: Hangar.notifyAgent preserves explicit '_new' (positional or extraOpts) and syncs UI token before delegating to kit@1.11.1 baseNotifyAgent
+    const { StateSync } = await import('antigravity-sidecar-kit/state-sync');
+    const agentApiCalls = [];
+    const notifyBodies = [];
+    const notifyHeaders = [];
+    const sync = new StateSync({
+      sidecarId: 'hangar',
+      uiAuthToken: 'tok-vf22-boot',
+      initialState: () => ({ status: 'running' }),
+      agentApiFn: async (args, opts) => {
+        agentApiCalls.push({ args, opts });
+        return { conversationId: 'conv-created' };
+      },
+    });
+    const notifySandbox = {
+      window: null,
+      document: {
+        documentElement: {
+          dataset: {},
+          classList: { contains: () => false },
+          style: { setProperty() {}, getPropertyValue: () => '' },
+          toggleAttribute() {},
+        },
+        querySelectorAll: () => [],
+      },
+      location: { search: '?conversationId=conv-url-existing', origin: 'http://127.0.0.1:43100' },
+      __ANTIGRAVITY_SIDECAR_CONFIG__: { token: 'tok-vf22-boot', conversationId: 'conv-cfg-existing' },
+      sidecar: {
+        conversationId: 'conv-sdk-existing',
+        workspace: 'C:/Projects/HangarDemo',
+        fetch: async (_url, init) => {
+          const parsed = JSON.parse(init.body);
+          notifyBodies.push(parsed);
+          notifyHeaders.push(init.headers);
+          const out = await sync.handleNotify(parsed, { headers: { 'x-sidecar-token': init.headers?.['X-Sidecar-Token'] } });
+          return { ok: (out.status || 200) < 400, status: out.status || 200, json: async () => out };
+        },
+      },
+      URL,
+      URLSearchParams,
+    };
+    notifySandbox.window = notifySandbox;
+    vm.runInNewContext(createShellClientHandler()().body, notifySandbox);
+    delete notifySandbox.__AGY_TOKEN__;
+    vm.runInNewContext(readFileSync(join(ROOT, 'ui', 'core.js'), 'utf8'), notifySandbox);
+    delete notifySandbox.__AGY_TOKEN__;
+
+    const resExplicitArg = await notifySandbox.Hangar.notifyAgent('New chat 1', '_new', 'Alert 1');
+    assert.equal(resExplicitArg.ok, true);
+    assert.equal(notifyHeaders[0]['X-Sidecar-Token'], 'tok-vf22-boot');
+    assert.equal(notifyBodies[0].conversationId, '_new');
+    assert.equal(agentApiCalls[0].args[0], 'new-conversation');
+
+    const resExplicitOpt = await notifySandbox.Hangar.notifyAgent('New chat 2', '', 'Alert 2', { conversationId: '_new' });
+    assert.equal(resExplicitOpt.ok, true);
+    assert.equal(notifyBodies[1].conversationId, '_new');
+    assert.equal(agentApiCalls[1].args[0], 'new-conversation');
+
+    notifySandbox.sidecar.conversationId = '_new';
+    await notifySandbox.Hangar.notifyAgent('Fallback to boot config');
+    assert.equal(notifyBodies[2].conversationId, 'conv-cfg-existing');
+
+    // 3. VF-34: subscribeStateSyncEvents238 catches synchronous new EventSource() throws and rejects null/untrusted sidecar-visibility sources
+    const msgListeners = [];
+    let esConstructCalls = 0;
+    let activeEsClosed = false;
+    let shouldThrowEs = true;
+    const parentWin = {};
+    const sseWindow = {
+      parent: parentWin,
+      location: {
+        href: 'blob:https://abc.scf.usercontent.goog/1234',
+        origin: 'https://abc.scf.usercontent.goog',
+        search: '',
+      },
+      __ANTIGRAVITY_SIDECAR_CONFIG__: { token: 'blob-tok', conversationId: 'conv-blob' },
+      EventSource: function TestEventSource() {
+        esConstructCalls += 1;
+        if (shouldThrowEs) throw new Error('SecurityError: EventSource blocked in sandbox');
+        return {
+          readyState: 1,
+          addEventListener() {},
+          close() {
+            activeEsClosed = true;
+          },
+        };
+      },
+      addEventListener: (ev, fn) => {
+        if (ev === 'message') msgListeners.push(fn);
+      },
+      removeEventListener: (ev, fn) => {
+        if (ev === 'message') {
+          const idx = msgListeners.indexOf(fn);
+          if (idx >= 0) msgListeners.splice(idx, 1);
+        }
+      },
+      fetch: async () => ({ ok: true, json: async () => ({}) }),
+    };
+    const sseDoc = {
+      hidden: false,
+      readyState: 'complete',
+      documentElement: {
+        dataset: {},
+        classList: { contains: () => false },
+        style: { setProperty() {}, getPropertyValue: () => '' },
+        toggleAttribute() {},
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelectorAll: () => [],
+    };
+    sseWindow.document = sseDoc;
+    const sseCtx = vm.createContext({
+      window: sseWindow,
+      document: sseDoc,
+      EventSource: sseWindow.EventSource,
+      URL,
+      URLSearchParams,
+    });
+    vm.runInContext(createShellClientHandler()().body, sseCtx);
+    vm.runInContext(readFileSync(join(ROOT, 'ui', 'core.js'), 'utf8'), sseCtx);
+
+    let threwSub = null;
+    assert.doesNotThrow(() => {
+      threwSub = sseWindow.Hangar.subscribeStateSyncEvents({ onStateEvent() {} });
+    });
+    assert.equal(esConstructCalls, 1);
+    for (const fn of [...msgListeners]) {
+      fn({ source: parentWin, data: { type: 'sidecar-visibility', payload: { visible: false } } });
+      fn({ source: parentWin, data: { type: 'sidecar-visibility', payload: { visible: true } } });
+    }
+    assert.equal(esConstructCalls, 1, 'sseDisabled prevents further EventSource retries after synchronous constructor throw');
+    threwSub.close();
+
+    shouldThrowEs = false;
+    const liveSub = sseWindow.Hangar.subscribeStateSyncEvents({ onStateEvent() {} });
+    assert.equal(esConstructCalls, 2);
+    for (const badSource of [null, undefined, {}]) {
+      for (const fn of [...msgListeners]) {
+        fn({ source: badSource, data: { type: 'sidecar-visibility', payload: { visible: false } } });
+      }
+    }
+    assert.equal(activeEsClosed, false, 'null/undefined/foreign source must NOT spoof sidecar-visibility');
+    for (const fn of [...msgListeners]) {
+      fn({ source: parentWin, data: { type: 'sidecar-visibility', payload: { visible: false } } });
+    }
+    assert.equal(activeEsClosed, true, 'trusted window.parent sidecar-visibility disconnects SSE');
+    liveSub.close();
   });
 });

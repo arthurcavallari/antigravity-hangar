@@ -16,6 +16,7 @@ import {
   uninstallSidecar,
   verifyTarballSha256,
 } from '../lib/package-installer.mjs';
+import { installRemotePlugin, previewPluginPort } from '../lib/plugin-installer.mjs';
 import { loadHangarConfig, readJsonSafe, writeJsonNoBom } from '../lib/config-store.mjs';
 import { classifyInstallError } from '../lib/telemetry.mjs';
 
@@ -1534,6 +1535,486 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.throws(() => git(['commit', '-m', 'should fail']), /Blocked commit/);
     } finally {
       rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('2.38.0 SidecarSandboxConfig: inspectSidecarDirectory escalates allow_unrestricted_rpcs (and malformed values) to TIER_3_AGENT_CONTROL', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-238-unrestricted-rpcs-'));
+    try {
+      writeFileSync(join(dir, 'server.mjs'), 'export const ok = 1;\n', 'utf8');
+      for (const sandbox of [
+        { allow_unrestricted_rpcs: true },
+        { allowUnrestrictedRpcs: true },
+        { allow_unrestricted_rpcs: 'true' },
+      ]) {
+        writeJsonNoBom(join(dir, 'sidecar.json'), {
+          command: 'node',
+          args: ['server.mjs'],
+          sandbox,
+        });
+        assert.equal(inspectSidecarDirectory(dir).capabilityTier, 'TIER_3_AGENT_CONTROL', JSON.stringify(sandbox));
+      }
+
+      writeJsonNoBom(join(dir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        sandbox: { allow_unrestricted_rpcs: false, allow_unrestricted_network: true },
+      });
+      assert.equal(inspectSidecarDirectory(dir).capabilityTier, 'TIER_1_TELEMETRY');
+
+      // Non-plain sandbox fails closed to TIER_3_AGENT_CONTROL
+      for (const badSandbox of ['allow_unrestricted_rpcs', ['allow_unrestricted_rpcs'], 1, true, null]) {
+        writeJsonNoBom(join(dir, 'sidecar.json'), {
+          command: 'node',
+          args: ['server.mjs'],
+          sandbox: badSandbox,
+        });
+        assert.equal(inspectSidecarDirectory(dir).capabilityTier, 'TIER_3_AGENT_CONTROL', JSON.stringify(badSandbox));
+      }
+
+      // Fix Round 1 (VF-03 standalone parity): allowed_rpcs / allowedRpcs (in sandbox or root) with 2.38.0 RPCs or malformed shapes,
+      // and non-boolean/non-null allow_unrestricted_network / allowUnrestrictedNetwork escalate to TIER_3_AGENT_CONTROL with tierReasons
+      for (const [label, manifestPatch, reasonRe] of [
+        [
+          'sandbox.allowed_rpcs LanguageServerService.CreateWorktree@ls',
+          { sandbox: { allowed_rpcs: ['LanguageServerService.CreateWorktree@ls'] } },
+          /allowed_rpcs grants agent or host control.*CreateWorktree@ls/i,
+        ],
+        [
+          'top-level allowed_rpcs LanguageServerService.CreateWorktree@ls',
+          { allowed_rpcs: ['LanguageServerService.CreateWorktree@ls'] },
+          /allowed_rpcs grants agent or host control.*CreateWorktree@ls/i,
+        ],
+        [
+          'top-level allowedRpcs ManageConversationSidecar',
+          { allowedRpcs: ['ManageConversationSidecar'] },
+          /allowed_rpcs grants agent or host control.*ManageConversationSidecar/i,
+        ],
+        [
+          'non-array allowed_rpcs',
+          { sandbox: { allowed_rpcs: 'GetUserStatus' } },
+          /malformed sandbox\.allowed_rpcs/i,
+        ],
+        [
+          'allowedRpcs with non-string entry',
+          { sandbox: { allowedRpcs: ['GetUserStatus', 42] } },
+          /malformed sandbox\.allowed_rpcs/i,
+        ],
+        [
+          'non-boolean sandbox.allow_unrestricted_network',
+          { sandbox: { allow_unrestricted_network: 'true' } },
+          /malformed sandbox\.allow_unrestricted_network/i,
+        ],
+        [
+          'non-boolean sandbox.allowUnrestrictedNetwork',
+          { sandbox: { allowUnrestrictedNetwork: 1 } },
+          /malformed sandbox\.allow_unrestricted_network/i,
+        ],
+      ]) {
+        writeJsonNoBom(join(dir, 'sidecar.json'), {
+          command: 'node',
+          args: ['server.mjs'],
+          ...manifestPatch,
+        });
+        const inspected = inspectSidecarDirectory(dir);
+        assert.equal(inspected.capabilityTier, 'TIER_3_AGENT_CONTROL', label);
+        assert.ok(
+          Array.isArray(inspected.tierReasons) && inspected.tierReasons.some((r) => reasonRe.test(r)),
+          `${label}: expected tierReasons matching ${reasonRe}, got ${JSON.stringify(inspected.tierReasons)}`,
+        );
+      }
+
+      // allow_unrestricted_network: null stays TIER_1_TELEMETRY
+      writeJsonNoBom(join(dir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        sandbox: { allow_unrestricted_network: null, allowed_rpcs: ['LanguageServerService.GetUserStatus@ls'] },
+      });
+      assert.equal(inspectSidecarDirectory(dir).capabilityTier, 'TIER_1_TELEMETRY');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('VF-03/05/16/29/32/33: resolves .antigravity-plugin/.gemini-plugin manifests, enforces 2.38.0 RPC/discovery/symlink parity, surfaces lint errors, and blocks invalid plugin installs', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-vf-plugin-compat-'));
+    const writeTree = (root, files) => {
+      for (const [rel, content] of Object.entries(files)) {
+        const dst = join(root, rel);
+        mkdirSync(join(dst, '..'), { recursive: true });
+        writeFileSync(dst, content, 'utf8');
+      }
+    };
+    const sha = 'b'.repeat(40);
+    const makeCloneExec = (files, onAgy) => (cmd, args) => {
+      if (cmd === 'git' && args[0] === 'clone') writeTree(args[args.length - 1], files);
+      if (cmd === 'git' && args[0] === 'init') writeTree(args[2], files);
+      if (cmd === 'agy') {
+        if (onAgy) return onAgy(args);
+        throw Object.assign(new Error('spawn agy ENOENT'), { code: 'ENOENT' });
+      }
+    };
+    try {
+      const packagesDir = join(dir, 'packages');
+      const pluginsDir = join(dir, 'plugins');
+      const configPath = join(dir, 'hangar.json');
+      const outsideDir = join(dir, 'outside-manifest');
+      mkdirSync(outsideDir, { recursive: true });
+      writeFileSync(join(outsideDir, 'plugin.json'), JSON.stringify({ name: 'escaped-plug', version: '1.0.0' }), 'utf8');
+
+      // 1. VF-32: .antigravity-plugin/plugin.json and .gemini-plugin/plugin.json work in preview + install, while escaping symlink in pluginsDir is rejected
+      for (const [slug, manifestRel] of [
+        ['agy-nested-manifest', '.antigravity-plugin/plugin.json'],
+        ['gemini-nested-manifest', '.gemini-plugin/plugin.json'],
+      ]) {
+        const files = {
+          [manifestRel]: JSON.stringify({ name: slug, version: '1.2.0' }),
+          'rules/AGENTS.md': 'Keep changes minimal.\n',
+        };
+        const preview = await previewPluginPort({
+          pluginId: slug,
+          gitRepo: `https://github.com/acme/${slug}`,
+          ref: sha,
+          execFn: makeCloneExec(files),
+        });
+        assert.equal(preview.ok, true, manifestRel);
+        assert.equal(preview.dir, slug, manifestRel);
+        assert.equal(preview.version, '1.2.0', manifestRel);
+
+        const installed = await installRemotePlugin({
+          pluginId: slug,
+          gitRepo: `https://github.com/acme/${slug}`,
+          ref: sha,
+          acceptedTier: 'TIER_1_TELEMETRY',
+          packagesDir,
+          pluginsDir,
+          configPath,
+          rpcFn: async () => ({ plugins: [{ name: slug, path: join(pluginsDir, slug) }] }),
+          execFn: makeCloneExec(files),
+          pollMs: 1,
+          maxWaitMs: 5,
+        });
+        assert.equal(installed.ok, true, manifestRel);
+        assert.equal(existsSync(join(pluginsDir, slug, manifestRel)), true, manifestRel);
+      }
+
+      await assert.rejects(
+        installRemotePlugin({
+          pluginId: 'symlink-escape-plug',
+          gitRepo: 'https://github.com/acme/symlink-escape-plug',
+          ref: sha,
+          acceptedTier: 'TIER_1_TELEMETRY',
+          packagesDir,
+          pluginsDir,
+          configPath,
+          rpcFn: async () => ({}),
+          execFn: makeCloneExec(
+            { '.antigravity-plugin/plugin.json': JSON.stringify({ name: 'symlink-escape-plug', version: '1.0.0' }) },
+            () => {
+              const targetPlugDir = join(pluginsDir, 'symlink-escape-plug');
+              mkdirSync(targetPlugDir, { recursive: true });
+              symlinkSync(
+                outsideDir,
+                join(targetPlugDir, '.antigravity-plugin'),
+                process.platform === 'win32' ? 'junction' : 'dir',
+              );
+            },
+          ),
+          pollMs: 1,
+          maxWaitMs: 5,
+        }),
+        /wasn't created/,
+      );
+
+      // 2. VF-03: 2.38.0 TIER_3_RPC_RE catches dot-separated service.method@backend and new 2.38.0 mutating RPCs even under pre-bump kit@1.11.1
+      for (const rpcSpec of [
+        'exa.language_server_pb.LanguageServerService.StartCascade@jetski',
+        'ManageConversationSidecar',
+        'CreateRemoteAgent',
+        'SetGeminiApiKey',
+        'SaveRemoteUserCredential',
+        'DeleteRemoteUserCredential',
+        'SaveUserCredential',
+        'DeleteUserCredential',
+        'ClaimBankedQuotaReset',
+        'CallMcpTool',
+        'CallMcpAppTool',
+        'LaunchMcpApp',
+        'JetskiRemoteAgentProxyService',
+        'TaskService',
+        'ConversationService',
+      ]) {
+        const rpcRes = await previewPluginPort({
+          pluginId: 'vf03-rpc-probe',
+          gitRepo: 'https://github.com/acme/vf03-rpc-probe',
+          ref: sha,
+          execFn: makeCloneExec({
+            'plugin.json': JSON.stringify({ name: 'vf03-rpc-probe', version: '1.0.0' }),
+            'sidecars/pane/server.mjs': 'export const ok = 1;\n',
+            'sidecars/pane/sidecar.json': JSON.stringify({
+              command: 'node',
+              args: ['server.mjs'],
+              sandbox: { allowed_rpcs: [rpcSpec] },
+            }),
+          }),
+        });
+        assert.equal(rpcRes.scannedTier, 'TIER_3_AGENT_CONTROL', `VF-03 must escalate ${rpcSpec}`);
+      }
+
+      // 3. VF-05 & VF-29: singular sidecar/sidecar.json, plugin.json/.gemini-plugin/.antigravity-plugin sidecars arrays, and ~ in sidecars.json
+      for (const [label, files] of [
+        [
+          'singular sidecar/sidecar.json with allow_unrestricted_rpcs',
+          {
+            'plugin.json': JSON.stringify({ name: 'vf05-probe', version: '1.0.0' }),
+            'sidecar/server.mjs': 'export const ok = 1;\n',
+            'sidecar/sidecar.json': JSON.stringify({
+              command: 'node',
+              args: ['server.mjs'],
+              sandbox: { allow_unrestricted_rpcs: true },
+            }),
+          },
+        ],
+        [
+          '.antigravity-plugin/plugin.json sidecars array referencing Tier 3 custom sidecar',
+          {
+            '.antigravity-plugin/plugin.json': JSON.stringify({
+              name: 'vf05-probe',
+              version: '1.0.0',
+              sidecars: ['custom/pane'],
+            }),
+            'custom/pane/server.mjs': 'export const ok = 1;\n',
+            'custom/pane/sidecar.json': JSON.stringify({
+              command: 'node',
+              args: ['server.mjs'],
+              sandbox: { allowed_rpcs: ['ManageConversationSidecar'] },
+            }),
+          },
+        ],
+        [
+          '.gemini-plugin/plugin.json malformed non-array sidecars',
+          {
+            '.gemini-plugin/plugin.json': JSON.stringify({
+              name: 'vf05-probe',
+              version: '1.0.0',
+              sidecars: 'custom/pane',
+            }),
+          },
+        ],
+        [
+          'plugin.json sidecars array with ~ path',
+          {
+            'plugin.json': JSON.stringify({
+              name: 'vf05-probe',
+              version: '1.0.0',
+              sidecars: ['~alice/pane'],
+            }),
+          },
+        ],
+        [
+          'plugin.json sidecars array with missing path',
+          {
+            'plugin.json': JSON.stringify({
+              name: 'vf05-probe',
+              version: '1.0.0',
+              sidecars: ['missing/pane'],
+            }),
+          },
+        ],
+        [
+          'VF-29 sidecars.json with bare ~ or ~user path',
+          {
+            'plugin.json': JSON.stringify({ name: 'vf05-probe', version: '1.0.0' }),
+            'sidecars.json': JSON.stringify({ entries: [{ path: '~user/external-sidecar' }] }),
+          },
+        ],
+      ]) {
+        const probeRes = await previewPluginPort({
+          pluginId: 'vf05-probe',
+          gitRepo: 'https://github.com/acme/vf05-probe',
+          ref: sha,
+          execFn: makeCloneExec(files),
+        });
+        assert.equal(probeRes.scannedTier, 'TIER_3_AGENT_CONTROL', label);
+      }
+
+      // 4. VF-16: dangling symlinks at sidecar.json or mod.json (and symlinked sidecar/ dir) are caught via lstatSync before existsSync
+      for (const [label, mutateOutDir] of [
+        [
+          'dangling root sidecar.json symlink',
+          (outDir) => symlinkSync(join(outDir, 'nonexistent-target.json'), join(outDir, 'sidecar.json')),
+        ],
+        [
+          'dangling sidecars/pane/mod.json symlink',
+          (outDir) => {
+            mkdirSync(join(outDir, 'sidecars', 'pane'), { recursive: true });
+            writeJsonNoBom(join(outDir, 'sidecars', 'pane', 'sidecar.json'), { command: 'node', args: ['s.mjs'] });
+            symlinkSync(join(outDir, 'missing-mod.json'), join(outDir, 'sidecars', 'pane', 'mod.json'));
+          },
+        ],
+        [
+          'symlinked singular sidecar directory',
+          (outDir) =>
+            symlinkSync(
+              outsideDir,
+              join(outDir, 'sidecar'),
+              process.platform === 'win32' ? 'junction' : 'dir',
+            ),
+        ],
+      ]) {
+        const porter = {
+          portPackage: async ({ outDir, slug }) => {
+            writeTree(outDir, {
+              'plugin.json': JSON.stringify({ name: slug, version: '1.0.0' }),
+            });
+            mutateOutDir(outDir);
+            return {
+              report: {
+                slug,
+                ecosystems: ['claude'],
+                ported: [],
+                unported: [],
+                warnings: [],
+                flags: [],
+                tier: 'TIER_1_TELEMETRY',
+                tierReasons: [],
+              },
+              tier: 'TIER_1_TELEMETRY',
+            };
+          },
+          auditPlugin: () => ({ flags: [], warnings: [], tier: 'TIER_1_TELEMETRY', reasons: [] }),
+        };
+        const symRes = await previewPluginPort({
+          pluginId: 'vf16-symlink',
+          gitRepo: 'https://github.com/acme/vf16-symlink',
+          ref: sha,
+          port: { from: 'claude' },
+          porter,
+          execFn: makeCloneExec({ '.claude-plugin/plugin.json': '{"name":"vf16-symlink"}' }),
+        });
+        assert.equal(symRes.scannedTier, 'TIER_3_AGENT_CONTROL', label);
+        assert.ok(
+          symRes.report.tierReasons.some((r) => /symbolic link/i.test(r)),
+          `${label}: expected symbolic link tierReason, got ${JSON.stringify(symRes.report.tierReasons)}`,
+        );
+      }
+
+      // 5. VF-33: conflicting allow_unrestricted_network + allowUnrestrictedNetwork: false emits unrestricted network reason,
+      // surfaces SIDECAR-DRIFT-04 in report.warnings, marks lintReport.valid === false, and blocks installRemotePlugin!
+      const driftFiles = {
+        'plugin.json': JSON.stringify({ name: 'vf33-drift-plug', version: '1.0.0' }),
+        'sidecars/pane/server.mjs': 'export const ok = 1;\n',
+        'sidecars/pane/sidecar.json': JSON.stringify({
+          command: 'node',
+          args: ['server.mjs'],
+          sandbox: {
+            allow_unrestricted_network: true,
+            allowUnrestrictedNetwork: false,
+          },
+        }),
+      };
+      const driftPreview = await previewPluginPort({
+        pluginId: 'vf33-drift-plug',
+        gitRepo: 'https://github.com/acme/vf33-drift-plug',
+        ref: sha,
+        execFn: makeCloneExec(driftFiles),
+      });
+      assert.equal(driftPreview.lintReport.valid, false);
+      assert.ok(
+        driftPreview.report.warnings.some((w) =>
+          w.includes('cannot specify both "allow_unrestricted_network" and "allowUnrestrictedNetwork"'),
+        ),
+        `expected SIDECAR-DRIFT-04 in report.warnings, got ${JSON.stringify(driftPreview.report.warnings)}`,
+      );
+      assert.ok(
+        driftPreview.report.tierReasons.includes(
+          'sidecar pane: enables unrestricted sandbox network access (sandbox.allow_unrestricted_network: true)',
+        ),
+        `expected unrestricted network reason even with conflicting false, got ${JSON.stringify(driftPreview.report.tierReasons)}`,
+      );
+
+      await assert.rejects(
+        installRemotePlugin({
+          pluginId: 'vf33-drift-plug',
+          gitRepo: 'https://github.com/acme/vf33-drift-plug',
+          ref: sha,
+          acceptedTier: 'TIER_3_AGENT_CONTROL',
+          packagesDir,
+          pluginsDir,
+          configPath,
+          rpcFn: async () => ({}),
+          execFn: makeCloneExec(driftFiles),
+          pollMs: 1,
+          maxWaitMs: 5,
+        }),
+        /cannot specify both "allow_unrestricted_network" and "allowUnrestrictedNetwork"/,
+      );
+      assert.equal(existsSync(join(pluginsDir, 'vf33-drift-plug')), false);
+
+      // 6. sandbox: { allow_unrestricted_network: null } is valid (lintReport.valid === true) in previewPluginPort & installRemotePlugin,
+      // and non-object sandbox deduplicates SIDECAR-DRIFT-04 ("must be an object when present.") against sidecar-kit
+      const nullNetFiles = {
+        'plugin.json': JSON.stringify({ name: 'null-net-plug', version: '1.0.0' }),
+        'sidecars/pane/server.mjs': 'export const ok = 1;\n',
+        'sidecars/pane/sidecar.json': JSON.stringify({
+          command: 'node',
+          args: ['server.mjs'],
+          sandbox: {
+            allow_unrestricted_network: null,
+            allowed_rpcs: ['LanguageServerService.GetUserStatus@ls'],
+          },
+        }),
+      };
+      const nullNetPreview = await previewPluginPort({
+        pluginId: 'null-net-plug',
+        gitRepo: 'https://github.com/acme/null-net-plug',
+        ref: sha,
+        execFn: makeCloneExec(nullNetFiles),
+      });
+      assert.equal(nullNetPreview.lintReport.valid, true, JSON.stringify(nullNetPreview.lintReport));
+      assert.equal(nullNetPreview.scannedTier, 'TIER_2_LOCAL_TOOLING');
+
+      const nullNetInstalled = await installRemotePlugin({
+        pluginId: 'null-net-plug',
+        gitRepo: 'https://github.com/acme/null-net-plug',
+        ref: sha,
+        acceptedTier: 'TIER_2_LOCAL_TOOLING',
+        packagesDir,
+        pluginsDir,
+        configPath,
+        rpcFn: async () => ({ plugins: [{ name: 'null-net-plug', path: join(pluginsDir, 'null-net-plug') }] }),
+        execFn: makeCloneExec(nullNetFiles),
+        pollMs: 1,
+        maxWaitMs: 5,
+      });
+      assert.equal(nullNetInstalled.ok, true);
+      assert.equal(existsSync(join(pluginsDir, 'null-net-plug', 'plugin.json')), true);
+
+      const nonObjSandboxPreview = await previewPluginPort({
+        pluginId: 'bad-sb-obj-plug',
+        gitRepo: 'https://github.com/acme/bad-sb-obj-plug',
+        ref: sha,
+        execFn: makeCloneExec({
+          'plugin.json': JSON.stringify({ name: 'bad-sb-obj-plug', version: '1.0.0' }),
+          'sidecars/pane/server.mjs': 'export const ok = 1;\n',
+          'sidecars/pane/sidecar.json': JSON.stringify({
+            command: 'node',
+            args: ['server.mjs'],
+            sandbox: 'invalid-string',
+          }),
+        }),
+      });
+      assert.equal(nonObjSandboxPreview.lintReport.valid, false);
+      const sbObjErrors = nonObjSandboxPreview.lintReport.errors.filter(
+        (e) => e.ruleId === 'SIDECAR-DRIFT-04' && /"sandbox" must be an object when present\./.test(e.message),
+      );
+      assert.equal(sbObjErrors.length, 1, `expected deduplicated SIDECAR-DRIFT-04 error, got ${JSON.stringify(nonObjSandboxPreview.lintReport.errors)}`);
+      assert.equal(
+        nonObjSandboxPreview.lintReport.errors.some((e) => /JSON object/.test(e.message)),
+        false,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

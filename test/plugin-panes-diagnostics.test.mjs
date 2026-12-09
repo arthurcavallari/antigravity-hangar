@@ -407,6 +407,24 @@ describe('Hangar navigate messages, popped terminal focus, and plugin diagnostic
     assert.equal(window.Hangar.isTrustedSidecarOrigin('plugin://hangar-61676'), true);
     assert.equal(window.Hangar.isTrustedSidecarOrigin('plugin://agy-plugin-porter--cockpit-61668'), true);
     assert.equal(window.Hangar.isTrustedSidecarOrigin('https://evil.example'), false);
+    assert.equal(window.Hangar.isTrustedSidecarOrigin(undefined), false);
+    assert.equal(window.Hangar.isTrustedSidecarOrigin(null), false);
+    assert.equal(window.Hangar.isTrustedSidecarOrigin(''), false);
+    assert.equal(window.Hangar.isTrustedSidecarOrigin('null'), false);
+    assert.equal(
+      window.Hangar.handleHangarNavigateMessage({
+        origin: undefined,
+        source: {},
+        data: { type: 'hangar-navigate', pluginId: 'demo' },
+      }),
+      false,
+    );
+
+    const opaqueWindow = { location: { origin: 'null', search: '' }, addEventListener() {} };
+    const opaqueCtx = vm.createContext({ window: opaqueWindow, document: {}, URL, URLSearchParams });
+    vm.runInContext(readFileSync(join(UI_DIR, 'core.js'), 'utf8'), opaqueCtx, { filename: 'core.js' });
+    assert.equal(opaqueWindow.Hangar.isTrustedSidecarOrigin('null'), false, 'opaque origin "null" must never match window.location.origin === "null"');
+    assert.equal(opaqueWindow.Hangar.isTrustedSidecarOrigin('http://127.0.0.1:51000'), true);
   });
 
   it('SH-09: treats PLUGIN_DATA, HOME, and USERPROFILE as host-injected BUILTIN_PATH_VARS without false missingEnvVars', () => {

@@ -20,15 +20,31 @@
     'publickey-credentials-create *',
   ].join('; ');
   const baseNotifyAgent = window.AgyShell?.notifyAgent;
+  const baseGetUiToken = window.AgyShell?.getUiToken;
+  const baseCreateUrlSyncBridge = window.AgyShell?.createUrlSyncBridge;
+  const baseSubscribeStateSyncEvents = window.AgyShell?.subscribeStateSyncEvents;
+  const has238Shell = typeof window.AgyShell?.setTabTitle === 'function';
   if (window.AgyShell) {
     Object.entries(window.AgyShell).forEach(([k, v]) => {
       if (ns[k] === undefined) ns[k] = v;
     });
   }
   ns.notifyAgent = async function notifyAgent(message, conversationId = '', title = 'Sidecar State', extraOpts = {}) {
+    ns.getUiToken?.();
     const opts = extraOpts && typeof extraOpts === 'object' ? extraOpts : {};
-    const rawConv = typeof conversationId === 'string' ? conversationId.trim() : '';
-    const cleanConv = rawConv === '_new' ? '' : rawConv;
+    const rawArgConv = typeof conversationId === 'string' ? conversationId.trim() : '';
+    const rawOptConv = typeof opts.conversationId === 'string' ? opts.conversationId.trim() : '';
+    const isExplicitNew = rawArgConv === '_new' || (!rawArgConv && rawOptConv === '_new');
+    const sidecarConv = typeof window.sidecar?.conversationId === 'string' ? window.sidecar.conversationId.trim() : '';
+    const cfgConv =
+      typeof window.__ANTIGRAVITY_SIDECAR_CONFIG__?.conversationId === 'string'
+        ? window.__ANTIGRAVITY_SIDECAR_CONFIG__.conversationId.trim()
+        : '';
+    const queryConv = String(ns.getEffectiveSearchParams?.().get('conversationId') || '').trim();
+    const fallbackConv = [sidecarConv, cfgConv, queryConv].find((c) => c && c !== '_new') || '';
+    const forwardConv = isExplicitNew
+      ? '_new'
+      : (rawArgConv || (rawOptConv && rawOptConv !== '_new' ? rawOptConv : '') || fallbackConv);
     let ws = opts.workspace || ns.getActiveWorkspacePath?.() || window.sidecar?.workspace || '';
     if (!ws && typeof window.sidecar?.getWorkspaceUris === 'function') {
       try {
@@ -42,11 +58,11 @@
     }
     const mergedOpts = ws ? { ...opts, workspace: ws } : opts;
     if (typeof baseNotifyAgent === 'function') {
-      return baseNotifyAgent(message, cleanConv, title, mergedOpts);
+      return baseNotifyAgent(message, forwardConv, title, mergedOpts);
     }
     return ns.apiCall('/api/notify', {
       message,
-      ...(cleanConv ? { conversationId: cleanConv } : {}),
+      ...(forwardConv ? { conversationId: forwardConv } : {}),
       ...(ws ? { workspace: ws } : {}),
       title: opts.title || title,
     });
@@ -187,14 +203,31 @@
     const wrap = Object.assign(document.createElement('span'), { className: 'agy-icon-wrap' });
     return ns.setHtml(wrap, ns.iconSvg(name, size, cls)).firstElementChild;
   });
-  ns.getUiToken = ns.getUiToken || (() => {
+  ns.getEffectiveSearchParams = ns.getEffectiveSearchParams || (() => {
+    const raw =
+      typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__
+        ? window.__ANTIGRAVITY_SIDECAR_SEARCH__
+        : window.location?.search || '';
+    const ParamsCtor = typeof URLSearchParams === 'function' ? URLSearchParams : window?.URLSearchParams;
+    return typeof ParamsCtor === 'function' ? new ParamsCtor(raw) : { get: () => null };
+  });
+  const resolveHangarUiToken = () => {
     try {
-      const qTok = new URLSearchParams(window.location?.search || '').get('token');
+      const cfgTok = window.__ANTIGRAVITY_SIDECAR_CONFIG__?.token;
+      if (typeof cfgTok === 'string' && cfgTok) {
+        window.__AGY_TOKEN__ = cfgTok;
+        return cfgTok;
+      }
+      const qTok = ns.getEffectiveSearchParams().get('token');
       if (qTok) {
         window.__AGY_TOKEN__ = qTok;
         return qTok;
       }
       if (window.__AGY_TOKEN__) return window.__AGY_TOKEN__;
+      if (typeof baseGetUiToken === 'function') {
+        const shellTok = baseGetUiToken();
+        if (shellTok) return shellTok;
+      }
       for (const el of document?.querySelectorAll?.('script[src*="token="], link[href*="token="]') || []) {
         const rawUrl = el.getAttribute?.('src') || el.getAttribute?.('href') || '';
         const tok = new URL(rawUrl, 'http://127.0.0.1').searchParams.get('token');
@@ -207,7 +240,250 @@
       /* ignore */
     }
     return '';
-  });
+  };
+  if (!ns.getUiToken || typeof baseGetUiToken === 'function') {
+    ns.getUiToken = resolveHangarUiToken;
+  }
+  ns.getUiToken();
+
+  if (!has238Shell && (!ns.createUrlSyncBridge || typeof baseCreateUrlSyncBridge === 'function')) {
+    ns.createUrlSyncBridge = function createUrlSyncBridge238(opts = {}) {
+      const injectedSearch =
+        typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__
+          ? window.__ANTIGRAVITY_SIDECAR_SEARCH__
+          : '';
+      if (!injectedSearch || window.location?.search) {
+        return typeof baseCreateUrlSyncBridge === 'function'
+          ? baseCreateUrlSyncBridge(opts)
+          : { enabled: false, getInitialSubpath: () => '', pushSubpath: () => false, stepHistory: () => false, destroy: () => {} };
+      }
+      const sanitize = window.AgyShell?.sanitizeSyncSubpath || ns.sanitizeSyncSubpath || ((s) => (typeof s === 'string' ? s.replace(/^\/+|\/+$/g, '') : undefined));
+      const params = ns.getEffectiveSearchParams();
+      const enabled = params.get('urlSync') === '1';
+      const initialSubpath = enabled ? (sanitize(params.get('initSubpath') || '') ?? '') : '';
+      let lastSubpath = initialSubpath;
+      let applying = false;
+      let destroyed = false;
+      const postHost = (type, payload) => {
+        if (!window.parent || window.parent === window) return false;
+        try {
+          window.parent.postMessage({ type, payload }, '*');
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const onMsg = (e) => {
+        if (destroyed || e?.data?.type !== 'host-url-change') return;
+        if (!window.parent || window.parent === window || e.source !== window.parent) return;
+        const next = sanitize(e.data.payload?.subpath);
+        if (next === undefined || next === lastSubpath) return;
+        lastSubpath = next;
+        applying = true;
+        try {
+          opts?.onSubpathChange?.(next);
+        } finally {
+          applying = false;
+        }
+      };
+      if (enabled) window.addEventListener?.('message', onMsg);
+      return {
+        enabled,
+        getInitialSubpath: () => initialSubpath,
+        pushSubpath: (subpath, pushOpts) => {
+          if (!enabled || destroyed || applying) return false;
+          const clean = sanitize(subpath);
+          if (clean === undefined) return false;
+          const sent = postHost('sidecar-url-change', { subpath: clean, replace: Boolean(pushOpts?.replace) });
+          if (sent) lastSubpath = clean;
+          return sent;
+        },
+        stepHistory: (delta) => {
+          if (!enabled || destroyed) return false;
+          const n = Number(delta);
+          if (!Number.isFinite(n)) return false;
+          const clamped = Math.max(-50, Math.min(50, Math.trunc(n)));
+          return clamped ? postHost('sidecar-history-step', { delta: clamped }) : false;
+        },
+        destroy: () => {
+          if (destroyed) return;
+          destroyed = true;
+          if (enabled) window.removeEventListener?.('message', onMsg);
+        },
+      };
+    };
+  } else if (typeof baseCreateUrlSyncBridge === 'function') {
+    ns.createUrlSyncBridge = baseCreateUrlSyncBridge;
+  }
+
+  if (!has238Shell && (!ns.subscribeStateSyncEvents || typeof baseSubscribeStateSyncEvents === 'function')) {
+    ns.subscribeStateSyncEvents = function subscribeStateSyncEvents238(optionsOrFn = {}, maybeOpts = {}) {
+      ns.getUiToken();
+      if (!/^blob:/i.test(String(window.location?.href || ''))) {
+        return typeof baseSubscribeStateSyncEvents === 'function'
+          ? baseSubscribeStateSyncEvents(optionsOrFn, maybeOpts)
+          : { close() {}, isVisible: () => false };
+      }
+      const ES = window.EventSource || (typeof EventSource === 'function' ? EventSource : null);
+      if (typeof ES !== 'function') return { close() {}, isVisible: () => false };
+      const opts = typeof optionsOrFn === 'function' ? { ...maybeOpts, onStateEvent: optionsOrFn } : optionsOrFn || {};
+      const baseUrl = opts.url || opts.path || './api/events';
+      const ParamsCtor = typeof URLSearchParams === 'function' ? URLSearchParams : window?.URLSearchParams;
+      let es = null;
+      let activeCid = '';
+      let closed = false;
+      let sseDisabled = false;
+      let hostVis = true;
+      let backoffMs = 1000;
+      let reconnTimer = null;
+      const pauseHidden = opts.pauseWhenHidden !== false;
+      const isVis = () => !pauseHidden || (hostVis && !document?.hidden);
+      const clearReconn = () => {
+        if (reconnTimer !== null) {
+          if (typeof clearTimeout === 'function') clearTimeout(reconnTimer);
+          reconnTimer = null;
+        }
+      };
+      const notifyDisconnect = (cid) => {
+        if (!cid) return;
+        const fn = window.sidecar?.fetch || (typeof window.fetch === 'function' ? window.fetch.bind(window) : null);
+        if (typeof fn !== 'function') return;
+        const qIdx = baseUrl.indexOf('?');
+        const closeHref = `${(qIdx >= 0 ? baseUrl.slice(0, qIdx) : baseUrl).replace(/\/+$/, '')}/close${qIdx >= 0 ? baseUrl.slice(qIdx) : ''}`;
+        const tok = ns.getUiToken();
+        Promise.resolve(
+          fn(closeHref, {
+            method: 'POST',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json', ...(tok ? { 'X-Sidecar-Token': tok } : {}) },
+            body: JSON.stringify({ clientId: cid }),
+          }),
+        ).catch(() => {});
+      };
+      const disconnect = () => {
+        clearReconn();
+        backoffMs = 1000;
+        if (!es) return;
+        const cur = es;
+        const cid = activeCid;
+        es = null;
+        activeCid = '';
+        try {
+          cur.close?.();
+        } catch {
+          /* ignore */
+        }
+        notifyDisconnect(cid);
+      };
+      const connect = () => {
+        clearReconn();
+        if (closed || es || sseDisabled || !isVis()) return;
+        const tok = ns.getUiToken();
+        const cid =
+          opts.conversationId ||
+          opts.getConversationId?.() ||
+          window.sidecar?.conversationId ||
+          window.__ANTIGRAVITY_SIDECAR_CONFIG__?.conversationId ||
+          '';
+        const clientId = `sse-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        const qp = new ParamsCtor();
+        if (tok) qp.set('token', tok);
+        if (cid && cid !== '_new') {
+          qp.set('conversationId', cid);
+          qp.set('conversation', cid);
+        }
+        qp.set('clientId', clientId);
+        const qs = qp.toString();
+        const targetHref = qs ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}${qs}` : baseUrl;
+        let nextEs = null;
+        try {
+          nextEs = new ES(targetHref);
+        } catch {
+          sseDisabled = true;
+          return;
+        }
+        if (nextEs && nextEs.readyState === 2) {
+          sseDisabled = true;
+          try {
+            nextEs.close?.();
+          } catch {
+            /* ignore */
+          }
+          return;
+        }
+        es = nextEs;
+        activeCid = clientId;
+        nextEs.onopen = () => {
+          backoffMs = 1000;
+        };
+        const onEv = (ev) => {
+          try {
+            const d = JSON.parse(ev.data);
+            opts.onStateEvent?.(d?.state !== undefined ? d.state : d, d?.version ?? d?._version ?? 0);
+          } catch {
+            /* ignore */
+          }
+        };
+        nextEs.onmessage = onEv;
+        nextEs.addEventListener?.('state', onEv);
+        nextEs.addEventListener?.('state_changed', onEv);
+        nextEs.onerror = () => {
+          if (closed || es !== nextEs || reconnTimer !== null) return;
+          es = null;
+          activeCid = '';
+          try {
+            nextEs.close?.();
+          } catch {
+            /* ignore */
+          }
+          if (!isVis() || typeof setTimeout !== 'function') return;
+          const waitMs = backoffMs;
+          reconnTimer = setTimeout(() => {
+            reconnTimer = null;
+            backoffMs = Math.min(backoffMs * 2, 30000);
+            connect();
+          }, waitMs);
+        };
+      };
+      const syncVis = () => {
+        if (closed) return;
+        if (!isVis()) disconnect();
+        else if (!es && reconnTimer === null) connect();
+      };
+      const onVisMsg = (e) => {
+        if (e?.data?.type !== 'sidecar-visibility') return;
+        if (!e?.source || (window.parent && e.source !== window.parent && e.source !== window)) return;
+        const next = typeof e.data?.payload?.visible === 'boolean' ? e.data.payload.visible : e.data?.visible;
+        if (typeof next === 'boolean' && next !== hostVis) {
+          hostVis = next;
+          syncVis();
+        }
+      };
+      if (pauseHidden) {
+        window.addEventListener?.('message', onVisMsg);
+        document?.addEventListener?.('visibilitychange', syncVis);
+      }
+      window.addEventListener?.('pagehide', disconnect);
+      connect();
+      return {
+        close() {
+          closed = true;
+          if (pauseHidden) {
+            window.removeEventListener?.('message', onVisMsg);
+            document?.removeEventListener?.('visibilitychange', syncVis);
+          }
+          window.removeEventListener?.('pagehide', disconnect);
+          disconnect();
+        },
+        isVisible: isVis,
+      };
+    };
+  } else if (typeof baseSubscribeStateSyncEvents === 'function') {
+    ns.subscribeStateSyncEvents = (optionsOrFn = {}, maybeOpts = {}) =>
+      typeof optionsOrFn === 'function'
+        ? baseSubscribeStateSyncEvents(optionsOrFn, { immediate: true, ...maybeOpts })
+        : baseSubscribeStateSyncEvents({ immediate: true, ...optionsOrFn });
+  }
   ns.apiCall = ns.apiCall || (async function apiCall(path, body = {}) {
     const fn = window.sidecar?.fetch || window.fetch.bind(window);
     const urlToken = ns.getUiToken();
@@ -257,11 +533,12 @@
   const LOOPBACK_ORIGIN_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
   const PLUGIN_ORIGIN_RE = (ns.PLUGIN_ORIGIN_RE = /^plugin:\/\/[a-z0-9][a-z0-9._-]*-\d+\/?$/i);
   ns.isTrustedSidecarOrigin = (origin) => (
-    origin === undefined ||
-    (Boolean(origin) &&
-      (origin === window.location?.origin ||
-        LOOPBACK_ORIGIN_RE.test(String(origin)) ||
-        PLUGIN_ORIGIN_RE.test(String(origin))))
+    typeof origin === 'string' &&
+    Boolean(origin) &&
+    origin !== 'null' &&
+    ((window.location?.origin && window.location.origin !== 'null' && origin === window.location.origin) ||
+      LOOPBACK_ORIGIN_RE.test(origin) ||
+      PLUGIN_ORIGIN_RE.test(origin))
   );
   const isSafeId = (val) => (
     typeof val === 'string' &&

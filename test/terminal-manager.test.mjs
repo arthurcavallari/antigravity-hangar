@@ -9,6 +9,7 @@ import { DEFAULT_HANGAR_CONFIG } from '../lib/constants.mjs';
 import { encodeConnectFrame as kitEncodeConnectFrame, parseConnectFrames as kitParseConnectFrames } from 'antigravity-sidecar-kit/rpc';
 import { buildAgyUiJs } from 'antigravity-sidecar-kit';
 import { buildJetboxChatHtml, buildJetboxTerminalHtml, checkJetboxAuth, closeTerminalSideChatStreams, deleteTerminalSideChat, evictStaleChatStreams, pollChatStream, registerJetboxProxyRoutes, renameTerminalSideChat, startTerminalSideChat, syncQuoteWithHostWindow, writeQuoteFile } from '../lib/jetbox-proxy.mjs';
+import { ALLOWED_JETBOX_RPCS, NOOP_JETBOX_RPCS, STRICT_JETBOX_RPCS, isStrictJetboxRpc } from '../lib/jetbox-rpc-policy.mjs';
 import { markHangarSideChatId } from '../lib/jetbox-sidechat.mjs';
 import { evictStaleVcsStreams, pollVcsStream } from '../lib/jetbox-vcs.mjs';
 
@@ -2041,7 +2042,7 @@ describe('Terminal Manager Connect framing, PTY RPCs, Quoting, and VT100 Emulato
       },
     );
     const lsRpc = apis.get('/api/terminal/ls-rpc');
-    for (const method of ['DeleteAgentMessage', 'SendAgentMessage', 'DeleteQueuedUserInputStep', 'SendAllQueuedMessages']) {
+    for (const method of ['DeleteAgentMessage', 'SendAgentMessage', 'DeleteQueuedUserInputStep']) {
       const okRes = await lsRpc({ method, body: { conversationId: 'conv-sc02', messageId: 'msg-1' } });
       assert.deepEqual(okRes, { ok: true, method });
       await assert.rejects(
@@ -2049,7 +2050,13 @@ describe('Terminal Manager Connect framing, PTY RPCs, Quoting, and VT100 Emulato
         new RegExp(`${method} upstream error`),
       );
     }
-    assert.equal(forwarded.length, 8);
+    assert.equal(forwarded.length, 6);
+    // 2.38.0 removed SendAllQueuedMessages and GetAllCustomAgentConfigs from LanguageServerService
+    await assert.rejects(
+      () => lsRpc({ method: 'SendAllQueuedMessages', body: { conversationId: 'conv-sc02' } }),
+      /Disallowed Jetbox RPC method/
+    );
+    assert.deepEqual(await lsRpc({ method: 'GetAllCustomAgentConfigs', body: {} }), {});
   });
 
   it('allows 2.31.2 Side Question RPCs, bridges SubscribeToMcpServerStates/SubscribeToPlugins, no-ops telemetry, and strictly surfaces mutation failures [SC-04]', async () => {
@@ -3531,5 +3538,61 @@ describe('Terminal Manager Connect framing, PTY RPCs, Quoting, and VT100 Emulato
       if (prevUiTok === undefined) delete process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
       else process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN = prevUiTok;
     }
+  });
+
+  it('VF-21: routes 2.38.0 Jetbox no-op, allowed, and strict RPCs while keeping ListAvailableModels disallowed', async () => {
+    for (const noop of ['Heartbeat', 'ManageConversationSidecar']) {
+      assert.equal(NOOP_JETBOX_RPCS.has(noop), true, `${noop} must be in NOOP_JETBOX_RPCS`);
+    }
+    const newlyAllowed = [
+      'ClaimBankedQuotaReset',
+      'CreateWorktree',
+      'GetProjectTrustStatus',
+      'GetGeminiApiKeyStatus',
+      'ListConversationSidecars',
+      'GetRemoteUserCredentialsConfig',
+      'ListProfiles',
+      'GetChatskiNotificationCount',
+    ];
+    for (const m of newlyAllowed) {
+      assert.equal(ALLOWED_JETBOX_RPCS.has(m), true, `${m} must be in ALLOWED_JETBOX_RPCS`);
+    }
+    assert.equal(ALLOWED_JETBOX_RPCS.has('ListAvailableModels'), false, 'ListAvailableModels has 0 UI call sites in 2.38.0');
+    assert.equal(STRICT_JETBOX_RPCS.has('CreateWorktree'), true);
+    assert.equal(STRICT_JETBOX_RPCS.has('ClaimBankedQuotaReset'), true);
+    assert.equal(isStrictJetboxRpc('CreateWorktree'), true);
+    assert.equal(isStrictJetboxRpc('ClaimBankedQuotaReset'), true);
+
+    const forwarded = [];
+    let failUpstream = false;
+    const apis = new Map();
+    registerTerminalRoutes(
+      { page() {}, api: (p, fn) => apis.set(p, fn) },
+      {
+        rpcFn: async (method) => {
+          forwarded.push(method);
+          if (failUpstream) throw new Error(`upstream-${method}-failed`);
+          return { ok: true, method };
+        },
+      },
+    );
+    const lsRpc = apis.get('/api/terminal/ls-rpc');
+
+    assert.deepEqual(await lsRpc({ method: 'Heartbeat', body: {} }), {});
+    assert.deepEqual(await lsRpc({ method: 'ManageConversationSidecar', body: {} }), {});
+    assert.deepEqual(forwarded, [], 'NOOP_JETBOX_RPCS must not hit Language Server');
+
+    for (const m of newlyAllowed) {
+      assert.deepEqual(await lsRpc({ method: m, body: {} }), { ok: true, method: m });
+    }
+    assert.deepEqual(forwarded, newlyAllowed);
+
+    assert.deepEqual(await lsRpc({ method: 'ListAvailableModels', body: {} }), {});
+    assert.equal(forwarded.includes('ListAvailableModels'), false, 'ListAvailableModels must not forward to Language Server');
+
+    failUpstream = true;
+    await assert.rejects(() => lsRpc({ method: 'CreateWorktree', body: {} }), /upstream-CreateWorktree-failed/);
+    await assert.rejects(() => lsRpc({ method: 'ClaimBankedQuotaReset', body: {} }), /upstream-ClaimBankedQuotaReset-failed/);
+    assert.deepEqual(await lsRpc({ method: 'GetProjectTrustStatus', body: {} }), {});
   });
 });
