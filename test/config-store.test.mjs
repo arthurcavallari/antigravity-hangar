@@ -13,6 +13,7 @@ import {
   readJsonSafe,
   reconcileChildWorkspacePermissions,
   saveHangarConfig,
+  syncHangarToolbarPin,
   updateSidecarRule,
   updateHangarLayout,
   writeJsonNoBom,
@@ -757,6 +758,42 @@ describe('config-store and child iframe URL normalization', () => {
       assert.equal(getHangarSideChatCount(), baseChats);
     } finally {
       loadPersistedHangarTerminalIds(join(dir, 'empty-reset.json'));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('2.39.0 layout.pinToToolbar & syncHangarToolbarPin delete show_in_toolbar when false and stay idempotent', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-pin-toolbar-'));
+    try {
+      const cfgPath = join(dir, 'hangar.json');
+      const scPath = join(dir, 'sidecar.json');
+      const baseManifest = {
+        command: 'node',
+        args: ['launch.mjs'],
+        display_name: 'Hangar',
+        has_web_ui: true,
+        ui_config: {
+          display_name: 'Hangar',
+          views: [{ entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE', path: '/', title: 'Hangar' }],
+        },
+      };
+      writeJsonNoBom(scPath, baseManifest);
+      const cleanRaw = readFileSync(scPath, 'utf8');
+
+      assert.equal(loadHangarConfig(cfgPath).layout.pinToToolbar, false);
+      assert.equal(syncHangarToolbarPin(scPath, false), false, 'clean manifest must not be rewritten when disabled');
+
+      const layoutOn = updateHangarLayout({ pinToToolbar: 1 }, cfgPath, { sidecarsDir: join(dir, 'sidecars') });
+      assert.equal(layoutOn.pinToToolbar, true);
+      assert.equal(syncHangarToolbarPin(scPath, true), true);
+      assert.equal(syncHangarToolbarPin(scPath, true), false, 'second sync with true must be a no-op');
+      assert.equal(JSON.parse(readFileSync(scPath, 'utf8')).ui_config.views[0].show_in_toolbar, true);
+
+      const layoutOff = updateHangarLayout({ pinToToolbar: false }, cfgPath, { sidecarsDir: join(dir, 'sidecars') });
+      assert.equal(layoutOff.pinToToolbar, false);
+      assert.equal(syncHangarToolbarPin(scPath, false), true);
+      assert.equal(readFileSync(scPath, 'utf8'), cleanRaw, 'disabling pinToToolbar must delete show_in_toolbar cleanly');
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

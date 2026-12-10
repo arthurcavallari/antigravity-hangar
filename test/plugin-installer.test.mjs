@@ -6,7 +6,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  countPluginHooks, flagsDigest, installRemotePlugin, listInstalledPlugins, pluginRequest, previewPluginPort, reducePlugin, uninstallPlugin,
+  countPluginHooks, flagsDigest, installRemotePlugin, listInstalledPlugins, pluginRequest, previewPluginPort, reducePlugin, resolveEffectiveAgyBin, uninstallPlugin,
 } from '../lib/plugin-installer.mjs';
 import { inspectInstalledPluginHealth } from '../lib/plugin-diagnostics.mjs';
 import { fetchHangarState } from '../lib/state-orchestrator.mjs';
@@ -1369,6 +1369,76 @@ describe('Hangar plugin installer', () => {
         (e) => e.ruleId === 'SIDECAR-DRIFT-04' && e.file.includes('custom/pane/sidecar.json')
       );
       assert.equal(driftErrors.length, 1);
+    } finally {
+      box.cleanup();
+    }
+  });
+
+  it('2.39.0: resolves highest-semver agy binary via resolveEffectiveAgyBin and accepts watch_files + show_in_toolbar manifests', async () => {
+    const box = sandbox();
+    try {
+      const resolvedPath = 'C:\\Users\\test\\AppData\\Local\\agy\\bin\\agy.exe';
+      assert.equal(
+        resolveEffectiveAgyBin('agy', () => {}, () => ({ path: resolvedPath, version: '1.5.27' })),
+        resolvedPath
+      );
+      assert.equal(
+        resolveEffectiveAgyBin('C:\\custom\\agy.exe', () => {}, () => ({ path: resolvedPath, version: '1.5.27' })),
+        'C:\\custom\\agy.exe'
+      );
+
+      const seenCmds = [];
+      const customExec = (cmd, args) => {
+        seenCmds.push({ cmd, args });
+        if (cmd === 'git' && (args[0] === 'clone' || args[0] === 'init')) {
+          const dst = args[0] === 'clone' ? args[args.length - 1] : args[2];
+          writeTree(dst, {
+            'plugin.json': JSON.stringify({ name: 'compat-239', version: '1.0.0', description: '2.39 test' }),
+            'sidecars/pane/server.mjs': 'export const ok = 1;\n',
+            'sidecars/pane/sidecar.json': JSON.stringify({
+              command: 'node',
+              args: ['server.mjs'],
+              has_web_ui: true,
+              watch_files: ['server.mjs'],
+              ui_config: {
+                views: [{ entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE', path: '/', title: 'Pane', show_in_toolbar: true }],
+              },
+            }),
+          });
+        } else if (cmd === resolvedPath && args[1] === 'install') {
+          cpSync(args[2], join(box.pluginsDir, 'compat-239'), { recursive: true });
+        } else if (cmd === resolvedPath && args[1] === 'uninstall') {
+          rmSync(join(box.pluginsDir, args[2]), { recursive: true, force: true });
+        }
+      };
+
+      const res = await installRemotePlugin({
+        pluginId: 'compat-239',
+        gitRepo: 'https://github.com/acme/compat-239',
+        ref: SHA,
+        acceptedTier: 'TIER_2_LOCAL_TOOLING',
+        packagesDir: box.packagesDir,
+        pluginsDir: box.pluginsDir,
+        configPath: box.configPath,
+        execFn: customExec,
+        resolveAgyFn: () => ({ path: resolvedPath, version: '1.5.27' }),
+        rpcFn: async (method) => (method === 'GetAllPlugins' ? { plugins: [{ name: 'compat-239', path: join(box.pluginsDir, 'compat-239') }] } : {}),
+      });
+      assert.equal(res.ok, true);
+      assert.equal(res.lintReport.valid, true);
+      assert.equal(seenCmds.some((c) => c.cmd === resolvedPath && c.args[1] === 'install'), true);
+
+      const unres = await uninstallPlugin({
+        pluginId: 'compat-239',
+        packagesDir: box.packagesDir,
+        pluginsDir: box.pluginsDir,
+        configPath: box.configPath,
+        execFn: customExec,
+        resolveAgyFn: () => ({ path: resolvedPath, version: '1.5.27' }),
+        rpcFn: async () => ({}),
+      });
+      assert.equal(unres.ok, true);
+      assert.equal(seenCmds.some((c) => c.cmd === resolvedPath && c.args[1] === 'uninstall'), true);
     } finally {
       box.cleanup();
     }

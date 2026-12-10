@@ -1247,4 +1247,107 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
     assert.equal(seenOpts[1].pauseWhenHidden, false);
     assert.equal(seenOpts[2].immediate, false, 'caller-specified immediate: false must still be respected');
   });
+
+  it('2.39.0 iframe-deck relays close-conversation/replace-artifact-comment and broadcasts/replays host-keybindings-change + artifact-comment-removed', () => {
+    const msgListeners = [];
+    const parentPosts = [];
+    const createdFrames = [];
+    const hostParent = {
+      postMessage: (data) => parentPosts.push(data),
+    };
+    const document = {
+      createElement() {
+        const loadListeners = [];
+        const childPosts = [];
+        const frame = {
+          ...fakeElement(),
+          childPosts,
+          loadListeners,
+          contentWindow: { postMessage: (data) => childPosts.push(data) },
+          addEventListener(ev, fn) {
+            if (ev === 'load') loadListeners.push(fn);
+          },
+          remove() {},
+        };
+        createdFrames.push(frame);
+        return frame;
+      },
+      querySelectorAll: () => [],
+    };
+    const window = {
+      parent: hostParent,
+      innerHeight: 800,
+      location: { origin: 'http://127.0.0.1:51000', href: 'http://127.0.0.1:51000/', search: '' },
+      addEventListener: (ev, fn) => {
+        if (ev === 'message') msgListeners.push(fn);
+      },
+    };
+    const ctx = vm.createContext({ window, document, URL });
+    for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js']) {
+      vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
+    }
+    window.Hangar.initPostMessageRelayBridge();
+
+    // Host sends host-keybindings-change before child mounts -> cached & replayed on child load
+    const kbEvent = {
+      type: 'host-keybindings-change',
+      payload: { chords: [{ key: 'k', ctrl: true, alt: false, shift: false, meta: false }] },
+    };
+    msgListeners.forEach((fn) => fn({ source: hostParent, origin: 'file://', data: kbEvent }));
+
+    const els = {
+      mainViewport: fakeElement(),
+      splitDividerGroup: fakeElement(),
+      storeView: fakeElement(),
+      emptyTopState: fakeElement(),
+      emptyDeckState: fakeElement(),
+    };
+    window.Hangar.reconcileIframeDeck({
+      state: {
+        layout: { pinnedTopSidecarId: 'antigravity-notes', topSplitTabIds: ['antigravity-notes'] },
+        sidecars: [
+          {
+            sidecarId: 'antigravity-notes',
+            displayName: 'Notes',
+            matchesWorkspace: true,
+            isRunning: true,
+            iframeUrl: 'http://127.0.0.1:51099/',
+          },
+        ],
+      },
+      els,
+    });
+    assert.equal(createdFrames.length, 1);
+    const notesFrame = createdFrames[0];
+    notesFrame.loadListeners.forEach((fn) => fn());
+    assert.equal(
+      notesFrame.childPosts.some((m) => m.type === 'host-keybindings-change'),
+      true,
+      'child iframe load must replay cached host-keybindings-change',
+    );
+
+    // Host broadcasts artifact-comment-removed to mounted child frames
+    msgListeners.forEach((fn) =>
+      fn({ source: hostParent, origin: 'file://', data: { type: 'artifact-comment-removed', payload: { id: 'notes:1' } } }),
+    );
+    assert.equal(
+      notesFrame.childPosts.some((m) => m.type === 'artifact-comment-removed' && m.payload?.id === 'notes:1'),
+      true,
+    );
+
+    // Child relays close-conversation & replace-artifact-comment up to host parent
+    for (const msg of [
+      { type: 'close-conversation' },
+      { type: 'replace-artifact-comment', payload: { id: 'notes:1', uri: 'file:///a.md', comment: 'updated' } },
+      { type: 'add-artifact-comment', payload: { id: 'notes:1', uri: 'file:///a.md', comment: 'init', fallbackConversationId: 'conv-1' } },
+    ]) {
+      msgListeners.forEach((fn) =>
+        fn({ source: notesFrame.contentWindow, origin: 'http://127.0.0.1:51099', data: msg }),
+      );
+    }
+    assert.equal(parentPosts.length, 3);
+    assert.equal(parentPosts[0].type, 'close-conversation');
+    assert.equal(parentPosts[1].type, 'replace-artifact-comment');
+    assert.equal(parentPosts[2].payload.fallbackConversationId, 'conv-1');
+  });
 });
