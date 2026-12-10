@@ -11,6 +11,7 @@ import {
   loadHangarConfig,
   peekHangarConfig,
   readJsonSafe,
+  reconcileChildWorkspacePermissions,
   saveHangarConfig,
   updateSidecarRule,
   updateHangarLayout,
@@ -297,6 +298,151 @@ describe('config-store and child iframe URL normalization', () => {
 
       updateSidecarRule('child', { scope: 'global', workspaces: ['*'] }, opts);
       assert.deepEqual(uris(), ['file:///author/declared']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('never injects workspace_uris into non-agent sidecars and self-heals stale Hangar grants', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-non-agent-perms-'));
+    try {
+      const cfgPath = join(dir, 'hangar.json');
+      const sidecarsDir = join(dir, 'sidecars');
+      const cmDir = join(sidecarsDir, 'context-monitor');
+      const notesDir = join(sidecarsDir, 'notes');
+      const schedDir = join(sidecarsDir, 'scheduler');
+      const tier3RuleDir = join(sidecarsDir, 'source-agent');
+      mkdirSync(cmDir, { recursive: true });
+      mkdirSync(notesDir, { recursive: true });
+      mkdirSync(schedDir, { recursive: true });
+      mkdirSync(tier3RuleDir, { recursive: true });
+
+      const cmManifestPath = join(cmDir, 'sidecar.json');
+      writeJsonNoBom(cmManifestPath, {
+        command: 'node',
+        args: ['launch.mjs'],
+        agent_permissions: {
+          workspace_uris: ['file:///c:/Projects/hub', 'file:///c:/Projects/porter'],
+        },
+      });
+      writeJsonNoBom(join(cmDir, 'hub-manifest.json'), {
+        id: 'context-monitor',
+        capabilityTier: 'TIER_1_TELEMETRY',
+      });
+
+      const notesManifestPath = join(notesDir, 'sidecar.json');
+      writeJsonNoBom(notesManifestPath, {
+        command: 'node',
+        args: ['launch.mjs'],
+        agent_permissions: {
+          workspace_uris: [],
+          allows_user_interactions: true,
+        },
+      });
+
+      const schedManifestPath = join(schedDir, 'sidecar.json');
+      writeJsonNoBom(schedManifestPath, {
+        builtin: 'schedule',
+        agent_permissions: { workspace_uris: [] },
+      });
+
+      const tier3RuleManifestPath = join(tier3RuleDir, 'sidecar.json');
+      writeJsonNoBom(tier3RuleManifestPath, {
+        command: 'node',
+        args: ['server.mjs'],
+        agent_permissions: { workspace_uris: [] },
+      });
+
+      writeJsonNoBom(cfgPath, {
+        schemaVersion: 1,
+        layout: {
+          workspaceLayouts: {
+            'c:/projects/hub': {
+              workspacePath: 'C:/Projects/hub',
+              pinnedTabIds: ['context-monitor'],
+              openTabIds: ['notes'],
+            },
+            'c:/projects/porter': {
+              workspacePath: 'C:/Projects/porter',
+              openTabIds: ['context-monitor', 'source-agent'],
+            },
+          },
+        },
+        sidecars: {
+          'context-monitor': {
+            scope: 'global',
+            workspaces: ['*'],
+            source: 'registry',
+            grantedWorkspaceUris: ['file:///c:/Projects/hub', 'file:///c:/Projects/porter'],
+          },
+          notes: {
+            scope: 'project',
+            workspaces: [],
+            source: 'local',
+            capabilityTier: 'TIER_3_AGENT_CONTROL',
+            grantedWorkspaceUris: [],
+          },
+          'source-agent': {
+            scope: 'project',
+            workspaces: [],
+            source: 'local',
+            capabilityTier: 'TIER_3_AGENT_CONTROL',
+            grantedWorkspaceUris: [],
+          },
+        },
+      });
+
+      // 1. Startup reconciliation strips stale grants from context-monitor while granting TIER_3 sidecars
+      const healed = reconcileChildWorkspacePermissions({ configPath: cfgPath, sidecarsDir });
+      assert.equal(healed, true);
+      assert.deepEqual(readJsonSafe(cmManifestPath, {}).agent_permissions.workspace_uris, []);
+      assert.deepEqual(loadHangarConfig(cfgPath).sidecars['context-monitor'].grantedWorkspaceUris, []);
+      assert.equal(
+        readJsonSafe(notesManifestPath, {}).agent_permissions.workspace_uris.some((u) =>
+          u.endsWith('/Projects/hub')
+        ),
+        true
+      );
+      assert.equal(
+        readJsonSafe(tier3RuleManifestPath, {}).agent_permissions.workspace_uris.some((u) =>
+          u.endsWith('/Projects/porter')
+        ),
+        true
+      );
+      // Second reconciliation pass is a pure no-op
+      assert.equal(reconcileChildWorkspacePermissions({ configPath: cfgPath, sidecarsDir }), false);
+
+      // 2. Project-scoped rules and layout updates never re-inject workspace_uris into TIER_1_TELEMETRY
+      const cmRaw = readFileSync(cmManifestPath, 'utf8');
+      const cmRule = updateSidecarRule(
+        'context-monitor',
+        { scope: 'project', workspaces: ['C:/Projects/hub', 'C:/Projects/porter'] },
+        { configPath: cfgPath, sidecarsDir }
+      );
+      assert.deepEqual(cmRule.grantedWorkspaceUris, []);
+      assert.deepEqual(readJsonSafe(cmManifestPath, {}).agent_permissions.workspace_uris, []);
+      assert.equal(readFileSync(cmManifestPath, 'utf8'), cmRaw, 'must not touch clean TIER_1 sidecar.json');
+
+      updateHangarLayout(
+        {
+          workspaceLayouts: {
+            'c:/projects/extra': {
+              workspacePath: 'C:/Projects/extra',
+              openTabIds: ['context-monitor', 'scheduler'],
+            },
+          },
+        },
+        cfgPath,
+        { sidecarsDir }
+      );
+      assert.deepEqual(readJsonSafe(cmManifestPath, {}).agent_permissions.workspace_uris, []);
+      assert.equal(
+        readJsonSafe(schedManifestPath, {}).agent_permissions.workspace_uris.some((u) =>
+          u.endsWith('/Projects/extra')
+        ),
+        true,
+        'builtin schedule sidecar still receives workspace_uris'
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

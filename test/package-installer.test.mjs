@@ -1265,6 +1265,21 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       });
       assert.equal(relinked.inspection.capabilityTier, 'TIER_1_TELEMETRY');
       assert.equal(relinked.rule.capabilityTier, 'TIER_1_TELEMETRY');
+      assert.deepEqual(relinked.rule.grantedWorkspaceUris, []);
+      assert.deepEqual(
+        readJsonSafe(join(localTelemetryDir, 'sidecar.json'), {}).agent_permissions.workspace_uris,
+        []
+      );
+
+      // Re-seed legacy pre-fix Hangar grant state on the linked TIER_1 repo to test read-only inspect (#4a)
+      writeJsonNoBom(join(localTelemetryDir, 'sidecar.json'), {
+        command: 'node',
+        args: ['server.mjs'],
+        agent_permissions: { workspace_uris: ['file:///ws'] },
+      });
+      const legacySeededCfg = loadHangarConfig(hangarCfgPath);
+      legacySeededCfg.sidecars['local-telemetry'].grantedWorkspaceUris = ['file:///ws'];
+      writeJsonNoBom(hangarCfgPath, legacySeededCfg);
 
       // Important #4a: Sideload Validate (inspectSidecarDirectory with honorLocalGrants: true) preserves TIER_1_TELEMETRY
       // for an already-linked source: 'local' sidecar pointing to localTelemetryDir, while default honorLocalGrants: false escalates
@@ -1308,6 +1323,11 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.equal(evilLinked.inspection.capabilityTier, 'TIER_3_AGENT_CONTROL');
 
       for (const nonLocalSource of ['github', 'registry']) {
+        writeJsonNoBom(join(localTelemetryDir, 'sidecar.json'), {
+          command: 'node',
+          args: ['server.mjs'],
+          agent_permissions: { workspace_uris: ['file:///ws'] },
+        });
         const nonLocalCfg = loadHangarConfig(hangarCfgPath);
         nonLocalCfg.sidecars['local-telemetry'] = {
           scope: 'project',

@@ -14,7 +14,7 @@ import { exitWithLanguageServer } from 'antigravity-sidecar-kit/lifecycle';
 import { registerStateSyncRoutes } from 'antigravity-sidecar-kit/state-sync';
 import { UI_SCRIPTS } from './lib/constants.mjs';
 import { fetchHangarState, manageChildSidecar, serveSidecarIcon } from './lib/state-orchestrator.mjs';
-import { loadHangarConfig, updateSidecarRule, updateHangarLayout } from './lib/config-store.mjs';
+import { loadHangarConfig, reconcileChildWorkspacePermissions, updateSidecarRule, updateHangarLayout } from './lib/config-store.mjs';
 import { promoteTerminalSideChat, renameTerminalSideChat } from './lib/jetbox-sidechat.mjs';
 import { installAsyncSidecarAgentRoutes } from './lib/ls-rpc.mjs';
 import {
@@ -117,6 +117,7 @@ const stateSync = registerStateSyncRoutes(app, {
   }],
 });
 
+try { reconcileChildWorkspacePermissions(); } catch {}
 fetchRegistry().catch(() => {});
 setInterval(() => fetchRegistry().catch(() => {}), 30 * 60 * 1000).unref();
 await app.run();
