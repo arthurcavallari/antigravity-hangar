@@ -411,6 +411,72 @@ describe('lib/hangar-setup.mjs', () => {
     }
   });
 
+  it('refuses --copy over an in-place real directory at plugins/hangar before any disk mutations', async () => {
+    const sb = createSandbox();
+    try {
+      const inPlaceDir = join(sb.globalPluginsDir, 'hangar');
+      mkdirSync(join(inPlaceDir, 'sidecars', 'hangar'), { recursive: true });
+      writeFileSync(
+        join(inPlaceDir, 'package.json'),
+        JSON.stringify({ name: 'antigravity-hangar', version: '1.7.2' }, null, 2) + '\n',
+        'utf8'
+      );
+      writeFileSync(
+        join(inPlaceDir, 'plugin.json'),
+        JSON.stringify({ name: 'hangar', version: '1.7.2' }, null, 2) + '\n',
+        'utf8'
+      );
+      writeFileSync(
+        join(inPlaceDir, 'sidecar.json'),
+        JSON.stringify(BASE_SIDECAR_MANIFEST, null, 2) + '\n',
+        'utf8'
+      );
+      writeFileSync(
+        join(inPlaceDir, 'sidecars', 'hangar', 'sidecar.json'),
+        JSON.stringify({ ...BASE_SIDECAR_MANIFEST, args: ['../../launch.mjs'] }, null, 2) + '\n',
+        'utf8'
+      );
+      const legacyStandalone = join(sb.globalSidecarsDir, 'hangar');
+      linkDir(inPlaceDir, legacyStandalone);
+      writeFileSync(
+        sb.legacyHubConfigPath,
+        JSON.stringify({ layout: { pinToToolbar: true } }),
+        'utf8'
+      );
+
+      const rpcCalls = [];
+      const telemetryEvents = [];
+      await assert.rejects(
+        () =>
+          runHangarPluginSetup(
+            baseOpts(sb, {
+              repoRoot: inPlaceDir,
+              args: ['--copy'],
+              rpcFn: async (method, body) => {
+                rpcCalls.push([method, body]);
+                return { ok: true };
+              },
+              telemetryFn: async (event) => {
+                telemetryEvents.push(event);
+                return { sent: true };
+              },
+            })
+          ),
+        (err) => err.code === 'EINPLACECHECKOUT'
+      );
+
+      assert.equal(lstatSync(inPlaceDir).isSymbolicLink(), false);
+      assert.equal(existsSync(sb.hangarConfigPath), false);
+      assert.equal(existsSync(sb.packagesDir), false);
+      assert.equal(existsSync(sb.legacyHubConfigPath), true);
+      assert.equal(lstatSync(legacyStandalone).isSymbolicLink(), true);
+      assert.deepEqual(rpcCalls, []);
+      assert.deepEqual(telemetryEvents, []);
+    } finally {
+      sb.cleanup();
+    }
+  });
+
   it('updateAgyPluginConfig and removeAgySidecarEntry preserve siblings and refuse malformed JSON', () => {
     const sb = createSandbox();
     try {
