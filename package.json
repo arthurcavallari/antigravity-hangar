@@ -57,8 +57,8 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
-    "agy-plugin-porter": "^0.5.2",
-    "antigravity-sidecar-kit": "^1.12.0"
+    "agy-plugin-porter": "^0.6.0",
+    "antigravity-sidecar-kit": "^1.13.0"
   },
   "devDependencies": {
     "linkedom": "^0.18.15"

@@ -13,6 +13,7 @@
     'clipboard-read',
     'clipboard-write',
     'microphone',
+    'display-capture',
     'fullscreen',
     'bluetooth',
     'autoplay',

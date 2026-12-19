@@ -240,7 +240,7 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
 
   it('SH-02: delegates Antigravity 2.31.0+ Permissions-Policy allow attributes on child, terminal, and sidechat iframes', () => {
     const expected =
-      'clipboard-read; clipboard-write; microphone; fullscreen; bluetooth; autoplay; publickey-credentials-get *; publickey-credentials-create *';
+      'clipboard-read; clipboard-write; microphone; display-capture; fullscreen; bluetooth; autoplay; publickey-credentials-get *; publickey-credentials-create *';
     const { ns, frames, els } = loadDeck();
     assert.equal(ns.SIDECAR_IFRAME_ALLOW, expected);
     ns.reconcileIframeDeck({
@@ -1349,5 +1349,43 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
     assert.equal(parentPosts[0].type, 'close-conversation');
     assert.equal(parentPosts[1].type, 'replace-artifact-comment');
     assert.equal(parentPosts[2].payload.fallbackConversationId, 'conv-1');
+
+    // 2.41.3 + M-8/L-1: child relays remove-artifact-comment (untrimmed id + namespaced per child frame),
+    // open-external, and connect-plugin with strict payload sanitization, and routes artifact-comment-removed back only to owner
+    assert.match(parentPosts[1].payload.id, /^hf\d+:notes:1$/);
+    const notesHostId = parentPosts[2].payload.id;
+    assert.match(notesHostId, /^hf\d+:notes:1$/);
+    notesFrame.childPosts.length = 0;
+    msgListeners.forEach((fn) =>
+      fn({ source: hostParent, origin: 'file://', data: { type: 'artifact-comment-removed', payload: { id: notesHostId } } }),
+    );
+    assert.equal(
+      notesFrame.childPosts.some((m) => m.type === 'artifact-comment-removed' && m.payload?.id === 'notes:1'),
+      true,
+      'namespaced host removal must strip prefix and deliver raw id to owning child frame',
+    );
+
+    parentPosts.length = 0;
+    for (const msg of [
+      { type: 'remove-artifact-comment', payload: { id: '  notes:1  ' } },
+      { type: 'remove-artifact-comment', payload: { id: '   ' } },
+      { type: 'remove-artifact-comment', payload: { id: 'x'.repeat(129) } },
+      { type: 'open-external', payload: { url: 'https://example.com/guide?a=1' } },
+      { type: 'open-external', payload: { url: 'javascript:alert(1)' } },
+      { type: 'open-external', payload: { url: 'https://user:secret@example.com/' } },
+      { type: 'connect-plugin', payload: { pluginIds: ['alpha-1', 'alpha-1', 'BAD!', 'beta_2', 'gamma', 'delta', 'epsilon'] } },
+      { type: 'connect-plugin', payload: { pluginIds: ['INVALID!'] } },
+    ]) {
+      msgListeners.forEach((fn) =>
+        fn({ source: notesFrame.contentWindow, origin: 'http://127.0.0.1:51099', data: msg }),
+      );
+    }
+    assert.equal(parentPosts.length, 3);
+    assert.equal(parentPosts[0].type, 'remove-artifact-comment');
+    assert.match(parentPosts[0].payload.id, /^hf\d+:  notes:1  $/);
+    assert.deepEqual(JSON.parse(JSON.stringify(parentPosts.slice(1))), [
+      { type: 'open-external', payload: { url: 'https://example.com/guide?a=1' } },
+      { type: 'connect-plugin', payload: { pluginIds: ['alpha-1', 'beta_2', 'gamma', 'delta'] } },
+    ]);
   });
 });

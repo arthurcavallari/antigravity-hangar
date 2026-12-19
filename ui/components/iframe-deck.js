@@ -102,9 +102,112 @@
     'new-conversation',
     'add-artifact-comment',
     'replace-artifact-comment',
+    'remove-artifact-comment',
+    'open-external',
+    'connect-plugin',
     'sidecar-key-event',
     'request-credential-refresh',
   ]);
+
+  const RELAY_PLUGIN_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+  const RELAY_MAX_URL_LEN = 8192;
+  const RELAY_MAX_PLUGINS = 4;
+  const RELAY_MAX_COMMENT_ID_LEN = 128;
+
+  // M-8: Isolate artifact comment IDs per child frame so multiplexed child sidecars cannot collide or spoof each other.
+  let nextFrameCommentPrefixSeq = 1;
+  let nextCompactCommentSeq = 1;
+  const frameCommentPrefix = new WeakMap();
+  const frameCommentMap = new WeakMap(); // frame -> Map<rawChildId, hostId>
+  const hostCommentOwner = new Map(); // hostId -> { frame, rawId }
+  const HANGAR_NAMESPACED_COMMENT_RE = /^hf\d+:/;
+
+  const getFramePrefix = (frame) => {
+    let prefix = frameCommentPrefix.get(frame);
+    if (!prefix) {
+      prefix = `hf${nextFrameCommentPrefixSeq++}:`;
+      frameCommentPrefix.set(frame, prefix);
+    }
+    return prefix;
+  };
+
+  const getFrameCommentMap = (frame) => {
+    let map = frameCommentMap.get(frame);
+    if (!map) {
+      map = new Map();
+      frameCommentMap.set(frame, map);
+    }
+    return map;
+  };
+
+  const namespaceChildCommentId = (frame, rawId, createIfMissing = true) => {
+    const map = getFrameCommentMap(frame);
+    let hostId = map.get(rawId);
+    if (!hostId && createIfMissing) {
+      const prefix = getFramePrefix(frame);
+      hostId = prefix.length + rawId.length <= RELAY_MAX_COMMENT_ID_LEN
+        ? `${prefix}${rawId}`
+        : `${prefix}#${nextCompactCommentSeq++}`;
+      map.set(rawId, hostId);
+      hostCommentOwner.set(hostId, { frame, rawId });
+    }
+    return hostId || null;
+  };
+
+  const sanitizeChildHostRelayMessage = (type, data, childFrame) => {
+    const payload = data?.payload;
+    if (type === 'add-artifact-comment' || type === 'replace-artifact-comment') {
+      if (!payload || typeof payload !== 'object') return data;
+      const rawId = payload.id;
+      if (rawId === undefined) return data;
+      if (typeof rawId !== 'string' || !rawId.trim() || rawId.length > RELAY_MAX_COMMENT_ID_LEN) return null;
+      const hostId = namespaceChildCommentId(childFrame, rawId, true);
+      return { ...data, payload: { ...payload, id: hostId } };
+    }
+    if (type === 'remove-artifact-comment') {
+      const rawId = payload?.id;
+      if (typeof rawId !== 'string' || !rawId.trim() || rawId.length > RELAY_MAX_COMMENT_ID_LEN) return null;
+      const map = getFrameCommentMap(childFrame);
+      const existingHostId = map.get(rawId);
+      const hostId = existingHostId || `${getFramePrefix(childFrame)}${rawId}`;
+      if (hostId.length > RELAY_MAX_COMMENT_ID_LEN) return null;
+      map.delete(rawId);
+      hostCommentOwner.delete(hostId);
+      return { type, payload: { id: hostId } };
+    }
+    if (type === 'open-external') {
+      const rawUrl = typeof payload?.url === 'string' ? payload.url.trim() : '';
+      if (!rawUrl || rawUrl.length > RELAY_MAX_URL_LEN) return null;
+      let parsed;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return null;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password || parsed.href.length > RELAY_MAX_URL_LEN) return null;
+      return { type, payload: { url: parsed.href } };
+    }
+    if (type === 'connect-plugin') {
+      const rawIds = typeof payload?.pluginIds === 'string'
+        ? [payload.pluginIds]
+        : Array.isArray(payload?.pluginIds)
+          ? payload.pluginIds
+          : [];
+      const seen = new Set();
+      const pluginIds = [];
+      for (const item of rawIds) {
+        if (typeof item !== 'string') continue;
+        const clean = item.trim();
+        if (!RELAY_PLUGIN_ID_RE.test(clean) || seen.has(clean)) continue;
+        seen.add(clean);
+        pluginIds.push(clean);
+        if (pluginIds.length >= RELAY_MAX_PLUGINS) break;
+      }
+      return pluginIds.length > 0 ? { type, payload: { pluginIds } } : null;
+    }
+    return data;
+  };
 
   const findDeckSidecarByWindow = (src) => {
     if (!src) return null;
@@ -187,8 +290,9 @@
         return;
       }
       const isChildHostRelay = CHILD_HOST_RELAY_TYPES.has(type);
+      let childFrame = null;
       if (isChildHostRelay) {
-        const childFrame = findChildFrameByWindow(event.source);
+        childFrame = findChildFrameByWindow(event.source);
         if (!childFrame || !isTrustedChildFrameEvent(event, childFrame)) return;
       } else if (!ns.isHostMessage(event.source)) {
         return;
@@ -202,9 +306,25 @@
         latestKeybindingsEvent = event.data;
         broadcastToChildFrames(event.data);
       } else if (type === 'artifact-comment-removed') {
-        broadcastToChildFrames(event.data);
+        const hostId = event.data?.payload?.id;
+        if (typeof hostId === 'string' && hostCommentOwner.has(hostId)) {
+          const owner = hostCommentOwner.get(hostId);
+          hostCommentOwner.delete(hostId);
+          frameCommentMap.get(owner.frame)?.delete(owner.rawId);
+          try {
+            owner.frame.contentWindow?.postMessage(
+              { type: 'artifact-comment-removed', payload: { id: owner.rawId } },
+              '*',
+            );
+          } catch {
+            /* frame detached */
+          }
+        } else if (typeof hostId !== 'string' || !HANGAR_NAMESPACED_COMMENT_RE.test(hostId)) {
+          broadcastToChildFrames(event.data);
+        }
       } else if (isChildHostRelay && window.parent && window.parent !== window) {
-        window.parent.postMessage(event.data, '*');
+        const safeMsg = sanitizeChildHostRelayMessage(type, event.data, childFrame);
+        if (safeMsg) window.parent.postMessage(safeMsg, '*');
       }
     });
   };
