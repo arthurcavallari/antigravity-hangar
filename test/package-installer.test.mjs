@@ -2037,4 +2037,231 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('selfUpdateHangar installs plugin bundle into plugins/hangar, syncs nested manifest pin, and migrates standalone junction after JetboxWriteState', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-plugin-selfupdate-'));
+    try {
+      const sidecarsDir = join(dir, 'sidecars');
+      const pluginsDir = join(dir, 'plugins');
+      const packagesDir = join(dir, 'packages');
+      const hangarCfgPath = join(dir, 'hangar.json');
+      const agyCfgPath = join(dir, 'config.json');
+      const oldPkgDir = join(packagesDir, 'hangar@1.0.0');
+      mkdirSync(oldPkgDir, { recursive: true });
+      writeJsonNoBom(join(oldPkgDir, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+      writeJsonNoBom(join(oldPkgDir, 'package.json'), { name: 'antigravity-hangar', version: '1.0.0' });
+      mkdirSync(sidecarsDir, { recursive: true });
+      symlinkSync(oldPkgDir, join(sidecarsDir, 'hangar'), process.platform === 'win32' ? 'junction' : 'dir');
+
+      writeJsonNoBom(agyCfgPath, {
+        sidecars: {
+          hangar: { enabled: true },
+          notes: { enabled: true },
+        },
+      });
+      writeJsonNoBom(hangarCfgPath, {
+        schemaVersion: 1,
+        telemetry: false,
+        layout: { pinToToolbar: true },
+      });
+
+      const rpcCalls = [];
+      const mockExec = (cmd, args) => {
+        if (cmd === 'git' && args[0] === 'clone') {
+          const dest = args[args.length - 1];
+          mkdirSync(join(dest, 'sidecars', 'hangar'), { recursive: true });
+          writeJsonNoBom(join(dest, 'package.json'), { name: 'antigravity-hangar', version: '9.5.0' });
+          writeJsonNoBom(join(dest, 'plugin.json'), { name: 'hangar', version: '9.5.0' });
+          writeJsonNoBom(join(dest, 'sidecar.json'), {
+            command: 'node',
+            args: ['launch.mjs'],
+            ui_config: { views: [{ show_in_toolbar: false }] },
+          });
+          writeJsonNoBom(join(dest, 'sidecars', 'hangar', 'sidecar.json'), {
+            command: 'node',
+            args: ['../../launch.mjs'],
+            ui_config: { views: [{ show_in_toolbar: false }] },
+          });
+        }
+      };
+
+      const res = await selfUpdateHangar({
+        version: '9.5.0',
+        packagesDir,
+        sidecarsDir,
+        pluginsDir,
+        configPath: hangarCfgPath,
+        agyConfigPath: agyCfgPath,
+        homeDir: dir,
+        fetchFn: async () => ({ ok: false }),
+        execFn: mockExec,
+        rpcFn: async (method, payload) => {
+          rpcCalls.push({ method, payload });
+          return { ok: true };
+        },
+        delayMs: 0,
+      });
+
+      assert.equal(res.ok, true);
+      assert.equal(res.sidecarId, 'hangar/hangar');
+      assert.equal(res.migratedStandalone, true);
+      assert.equal(lstatSync(join(pluginsDir, 'hangar')).isSymbolicLink(), true);
+      assert.equal(
+        readJsonSafe(join(pluginsDir, 'hangar', 'package.json'), {}).version,
+        '9.5.0',
+      );
+      assert.equal(
+        readJsonSafe(join(pluginsDir, 'hangar', 'sidecars', 'hangar', 'sidecar.json'), {}).ui_config.views[0].show_in_toolbar,
+        true,
+      );
+      assert.equal(
+        readJsonSafe(join(pluginsDir, 'hangar', 'sidecar.json'), {}).ui_config.views[0].show_in_toolbar,
+        true,
+      );
+      assert.equal(existsSync(join(sidecarsDir, 'hangar')), false);
+
+      const agyCfg = readJsonSafe(agyCfgPath, {});
+      assert.equal(agyCfg.plugins?.hangar?.enabled, true);
+      assert.equal(agyCfg.sidecars?.hangar, undefined);
+      assert.equal(agyCfg.sidecars?.notes?.enabled, true);
+
+      assert.deepEqual(rpcCalls, [
+        {
+          method: 'JetboxWriteState',
+          payload: { userConfig: { plugins: { hangar: { enabled: true } } } },
+        },
+        {
+          method: 'ManageSidecar',
+          payload: { action: 'SIDECAR_ACTION_RESTART', sidecarId: 'hangar/hangar' },
+        },
+        {
+          method: 'ManageSidecar',
+          payload: { action: 'SIDECAR_ACTION_DISABLE', sidecarId: 'hangar' },
+        },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('selfUpdateHangar fails closed when plugins/hangar is a real directory without touching legacy sidecars/hangar', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-plugin-realdir-'));
+    try {
+      const sidecarsDir = join(dir, 'sidecars');
+      const pluginsDir = join(dir, 'plugins');
+      const packagesDir = join(dir, 'packages');
+      const hangarCfgPath = join(dir, 'hangar.json');
+      const agyCfgPath = join(dir, 'config.json');
+      const oldPkgDir = join(packagesDir, 'hangar@1.0.0');
+      mkdirSync(oldPkgDir, { recursive: true });
+      writeJsonNoBom(join(oldPkgDir, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+      writeJsonNoBom(join(oldPkgDir, 'package.json'), { name: 'antigravity-hangar', version: '1.0.0' });
+      mkdirSync(sidecarsDir, { recursive: true });
+      symlinkSync(oldPkgDir, join(sidecarsDir, 'hangar'), process.platform === 'win32' ? 'junction' : 'dir');
+
+      const realPluginDir = join(pluginsDir, 'hangar');
+      mkdirSync(realPluginDir, { recursive: true });
+      writeJsonNoBom(join(realPluginDir, 'plugin.json'), { name: 'hangar', version: '1.2.0' });
+      writeFileSync(join(realPluginDir, 'manual-marker'), 'keep-me', 'utf8');
+
+      writeJsonNoBom(agyCfgPath, { sidecars: { hangar: { enabled: true } } });
+      const rpcCalls = [];
+
+      await assert.rejects(
+        selfUpdateHangar({
+          version: '9.5.0',
+          packagesDir,
+          sidecarsDir,
+          pluginsDir,
+          configPath: hangarCfgPath,
+          agyConfigPath: agyCfgPath,
+          homeDir: dir,
+          fetchFn: async () => ({ ok: false }),
+          rpcFn: async (method, payload) => {
+            rpcCalls.push({ method, payload });
+            return { ok: true };
+          },
+          execFn: (cmd, args) => {
+            if (cmd === 'git' && args[0] === 'clone') {
+              const dest = args[args.length - 1];
+              mkdirSync(join(dest, 'sidecars', 'hangar'), { recursive: true });
+              writeJsonNoBom(join(dest, 'package.json'), { name: 'antigravity-hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'plugin.json'), { name: 'hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+              writeJsonNoBom(join(dest, 'sidecars', 'hangar', 'sidecar.json'), { command: 'node', args: ['../../launch.mjs'] });
+            }
+          },
+          delayMs: 0,
+        }),
+        /is a real folder, not a link created by Hangar/,
+      );
+
+      assert.equal(readFileSync(join(realPluginDir, 'manual-marker'), 'utf8'), 'keep-me');
+      assert.equal(lstatSync(join(sidecarsDir, 'hangar')).isSymbolicLink(), true);
+      assert.equal(readJsonSafe(join(sidecarsDir, 'hangar', 'package.json'), {}).version, '1.0.0');
+      assert.equal(readJsonSafe(agyCfgPath, {}).sidecars?.hangar?.enabled, true);
+      assert.equal(rpcCalls.length, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('selfUpdateHangar fails closed when JetboxWriteState throws without removing legacy sidecars/hangar or config entry', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-plugin-jetbox-fail-'));
+    try {
+      const sidecarsDir = join(dir, 'sidecars');
+      const pluginsDir = join(dir, 'plugins');
+      const packagesDir = join(dir, 'packages');
+      const hangarCfgPath = join(dir, 'hangar.json');
+      const agyCfgPath = join(dir, 'config.json');
+      const oldPkgDir = join(packagesDir, 'hangar@1.0.0');
+      mkdirSync(oldPkgDir, { recursive: true });
+      writeJsonNoBom(join(oldPkgDir, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+      writeJsonNoBom(join(oldPkgDir, 'package.json'), { name: 'antigravity-hangar', version: '1.0.0' });
+      mkdirSync(sidecarsDir, { recursive: true });
+      symlinkSync(oldPkgDir, join(sidecarsDir, 'hangar'), process.platform === 'win32' ? 'junction' : 'dir');
+
+      writeJsonNoBom(agyCfgPath, { sidecars: { hangar: { enabled: true } } });
+      const rpcCalls = [];
+
+      await assert.rejects(
+        selfUpdateHangar({
+          version: '9.5.0',
+          packagesDir,
+          sidecarsDir,
+          pluginsDir,
+          configPath: hangarCfgPath,
+          agyConfigPath: agyCfgPath,
+          homeDir: dir,
+          fetchFn: async () => ({ ok: false }),
+          rpcFn: async (method, payload) => {
+            rpcCalls.push({ method, payload });
+            if (method === 'JetboxWriteState') {
+              throw new Error('JetboxWriteState unavailable');
+            }
+            return { ok: true };
+          },
+          execFn: (cmd, args) => {
+            if (cmd === 'git' && args[0] === 'clone') {
+              const dest = args[args.length - 1];
+              mkdirSync(join(dest, 'sidecars', 'hangar'), { recursive: true });
+              writeJsonNoBom(join(dest, 'package.json'), { name: 'antigravity-hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'plugin.json'), { name: 'hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+              writeJsonNoBom(join(dest, 'sidecars', 'hangar', 'sidecar.json'), { command: 'node', args: ['../../launch.mjs'] });
+            }
+          },
+          delayMs: 0,
+        }),
+        /JetboxWriteState unavailable/,
+      );
+
+      assert.equal(lstatSync(join(sidecarsDir, 'hangar')).isSymbolicLink(), true);
+      assert.equal(readJsonSafe(join(sidecarsDir, 'hangar', 'package.json'), {}).version, '1.0.0');
+      assert.equal(readJsonSafe(agyCfgPath, {}).sidecars?.hangar?.enabled, true);
+      assert.deepEqual(rpcCalls.map((c) => c.method), ['JetboxWriteState']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

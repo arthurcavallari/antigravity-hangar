@@ -7,8 +7,10 @@ import {
   buildRegistryHeaders,
   detectWorkspaceSuggestions,
   fetchRegistry,
+  getCachedHangarUpdate,
   isNewerSemver,
   probeUpstreamVersion,
+  readInstalledHangarVersion,
   readInstalledSidecarVersion,
   runAutoUpdates,
   sortCatalogPackages,
@@ -1322,6 +1324,91 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       );
       assert.equal(repeatRes.hangar, null);
       assert.equal(postedEvents.length, 2, 'must not emit duplicate self_update while awaiting restart');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers plugins/hangar for version and real-folder guards while staying sandbox-isolated when pluginsDir is omitted', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-plugin-version-guard-'));
+    try {
+      const cfgPath = join(dir, 'hangar.json');
+      const sidecarsDir = join(dir, 'sidecars');
+      const pluginsDir = join(dir, 'plugins');
+      const packagesDir = join(dir, 'packages');
+      writeJsonNoBom(cfgPath, {
+        schemaVersion: 1,
+        telemetry: false,
+        registryUrl: 'https://registry.example.test',
+      });
+
+      const oldSidecarPkg = installManagedCopy(sidecarsDir, packagesDir, 'hangar');
+      writeJsonNoBom(join(oldSidecarPkg, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+      writeJsonNoBom(join(oldSidecarPkg, 'package.json'), { name: 'antigravity-hangar', version: '1.2.3' });
+
+      // Seed cached latest version to 99.0.0 without hitting upstream
+      await fetchRegistry({
+        configPath: cfgPath,
+        sidecarsDir,
+        packagesDir,
+        pluginsDir,
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
+        probeUpstream: false,
+        fetchFn: async () => ({
+          ok: true,
+          json: async () => ({ hangar: { id: 'hangar', latestVersion: '99.0.0' }, packages: [] }),
+        }),
+      });
+
+      // 1. Omitted pluginsDir must stay isolated from host GLOBAL_PLUGINS_DIR and fall back to sidecarsDir
+      assert.equal(readInstalledHangarVersion(sidecarsDir), '1.2.3');
+      const sidecarOnlyUpd = getCachedHangarUpdate(sidecarsDir);
+      assert.equal(sidecarOnlyUpd.installedVersion, '1.2.3');
+      assert.equal(sidecarOnlyUpd.updateAvailable, true);
+
+      // 2. Real non-symlink plugins/hangar directory wins for version (package.json -> plugin.json) and disables updates
+      const realPluginDir = join(pluginsDir, 'hangar');
+      mkdirSync(realPluginDir, { recursive: true });
+      writeJsonNoBom(join(realPluginDir, 'plugin.json'), { name: 'hangar', version: '2.1.0' });
+      assert.equal(readInstalledHangarVersion(sidecarsDir, pluginsDir), '2.1.0');
+      const realPluginUpd = getCachedHangarUpdate(sidecarsDir, pluginsDir);
+      assert.equal(realPluginUpd.installedVersion, '2.1.0');
+      assert.equal(realPluginUpd.updateAvailable, false);
+
+      writeJsonNoBom(join(realPluginDir, 'package.json'), { name: 'antigravity-hangar', version: '2.2.0' });
+      assert.equal(readInstalledHangarVersion(sidecarsDir, pluginsDir), '2.2.0');
+
+      // 3. Managed symlink/junction plugins/hangar reports plugin version and updateAvailable: true
+      rmSync(realPluginDir, { recursive: true, force: true });
+      const pluginPkgDir = join(packagesDir, 'hangar@1.5.0');
+      mkdirSync(pluginPkgDir, { recursive: true });
+      writeJsonNoBom(join(pluginPkgDir, 'package.json'), { name: 'antigravity-hangar', version: '1.5.0' });
+      writeJsonNoBom(join(pluginPkgDir, 'plugin.json'), { name: 'hangar', version: '1.5.0' });
+      createSidecarLink(pluginPkgDir, realPluginDir);
+
+      assert.equal(readInstalledHangarVersion(sidecarsDir, pluginsDir), '1.5.0');
+      const managedPluginUpd = getCachedHangarUpdate(sidecarsDir, pluginsDir);
+      assert.equal(managedPluginUpd.installedVersion, '1.5.0');
+      assert.equal(managedPluginUpd.updateAvailable, true);
+
+      // 4. fetchRegistry with custom sidecarsDir and omitted pluginsDir must not read host GLOBAL_PLUGINS_DIR for Hangar
+      const emptySidecars = join(dir, 'empty-sidecars');
+      const sandboxedCatalog = await fetchRegistry({
+        configPath: cfgPath,
+        sidecarsDir: emptySidecars,
+        packagesDir,
+        homeDir: dir,
+        terminalsPath: join(dir, 'terminals.json'),
+        sideChatCount: 0,
+        probeUpstream: false,
+        fetchFn: async () => ({
+          ok: true,
+          json: async () => ({ hangar: { id: 'hangar', latestVersion: '99.0.0' }, packages: [] }),
+        }),
+      });
+      assert.equal(sandboxedCatalog.hangar.installedVersion, HANGAR_VERSION);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
