@@ -1,7 +1,7 @@
 {
   "name": "hangar",
   "displayName": "Hangar",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "description": "Hangar — Project-aware Chrome-style tab multiplexer, split-pane telemetry host, and extension marketplace for Antigravity sidecars.",
   "logo": "assets/logo.svg",
   "author": {
