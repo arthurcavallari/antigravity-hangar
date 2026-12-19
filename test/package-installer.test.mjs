@@ -2407,7 +2407,12 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         assert.equal(res.ok, true);
         assert.equal(res.migratedStandalone, true);
         if (deferRestart) {
-          await killDone;
+          const keepLoopAlive = setInterval(() => {}, 50);
+          try {
+            await killDone;
+          } finally {
+            clearInterval(keepLoopAlive);
+          }
           assert.deepEqual(killedIds, ['hangar/hangar']);
         } else {
           assert.equal(res.activation.activated, false);
