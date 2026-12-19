@@ -17,11 +17,14 @@
     "url": "https://github.com/sponsors/arthurcavallari"
   },
   "files": [
+    "plugin.json",
     "sidecar.json",
     "registry.json",
     "launch.mjs",
     "server.mjs",
     "setup.mjs",
+    "assets",
+    "sidecars",
     "lib",
     "ui"
   ],
