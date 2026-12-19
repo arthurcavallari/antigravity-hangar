@@ -16,6 +16,7 @@ import {
   resolveHangarManifestPaths,
   saveHangarConfig,
   syncHangarToolbarPin,
+  syncHangarViewFlags,
   updateSidecarRule,
   updateHangarLayout,
   writeJsonNoBom,
@@ -795,6 +796,31 @@ describe('config-store and child iframe URL normalization', () => {
       assert.equal(layoutOff.pinToToolbar, false);
       assert.equal(syncHangarToolbarPin(scPath, false), true);
       assert.equal(readFileSync(scPath, 'utf8'), cleanRaw, 'disabling pinToToolbar must delete show_in_toolbar cleanly');
+
+      // 2.41.3: layout.hideFloatingComposer & syncHangarViewFlags + plugin-first resolveHangarManifestPaths
+      assert.equal(loadHangarConfig(cfgPath).layout.hideFloatingComposer, false);
+      assert.equal(syncHangarViewFlags(scPath, { pinToToolbar: false, hideFloatingComposer: false }), false);
+      const hfcOn = updateHangarLayout({ hideFloatingComposer: 1 }, cfgPath, { sidecarsDir: join(dir, 'sidecars') });
+      assert.equal(hfcOn.hideFloatingComposer, true);
+      assert.equal(syncHangarViewFlags(scPath, { hideFloatingComposer: true }), true);
+      assert.equal(syncHangarViewFlags(scPath, { hideFloatingComposer: true }), false);
+      assert.equal(JSON.parse(readFileSync(scPath, 'utf8')).ui_config.views[0].hide_floating_composer, true);
+      assert.equal(syncHangarViewFlags(scPath, { hideFloatingComposer: false }), true);
+      assert.equal(readFileSync(scPath, 'utf8'), cleanRaw, 'disabling hideFloatingComposer must delete hide_floating_composer cleanly');
+
+      const pluginScPath = join(dir, 'plugins', 'hangar', 'sidecars', 'hangar', 'sidecar.json');
+      const standaloneScPath = join(dir, 'sidecars', 'hangar', 'sidecar.json');
+      mkdirSync(join(dir, 'plugins', 'hangar', 'sidecars', 'hangar'), { recursive: true });
+      mkdirSync(join(dir, 'sidecars', 'hangar'), { recursive: true });
+      writeJsonNoBom(pluginScPath, baseManifest);
+      writeJsonNoBom(standaloneScPath, baseManifest);
+      const bothPaths = resolveHangarManifestPaths({
+        sidecarsDir: join(dir, 'sidecars'),
+        pluginsDir: join(dir, 'plugins'),
+      });
+      assert.deepEqual(bothPaths, [pluginScPath, standaloneScPath]);
+      const isolatedOnly = resolveHangarManifestPaths({ sidecarsDir: join(dir, 'sidecars') });
+      assert.deepEqual(isolatedOnly, [standaloneScPath], 'custom sidecarsDir must not read host GLOBAL_PLUGINS_DIR');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

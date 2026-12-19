@@ -1401,7 +1401,7 @@ describe('Hangar plugin installer', () => {
               has_web_ui: true,
               watch_files: ['server.mjs'],
               ui_config: {
-                views: [{ entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE', path: '/', title: 'Pane', show_in_toolbar: true }],
+                views: [{ entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE', path: '/', title: 'Pane', show_in_toolbar: true, hide_floating_composer: true }],
               },
             }),
           });

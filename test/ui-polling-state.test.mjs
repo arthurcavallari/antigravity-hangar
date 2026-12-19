@@ -240,7 +240,7 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
 
   it('SH-02: delegates Antigravity 2.31.0+ Permissions-Policy allow attributes on child, terminal, and sidechat iframes', () => {
     const expected =
-      'clipboard-read; clipboard-write; microphone; fullscreen; bluetooth; autoplay; publickey-credentials-get *; publickey-credentials-create *';
+      'clipboard-read; clipboard-write; microphone; display-capture; fullscreen; bluetooth; autoplay; publickey-credentials-get *; publickey-credentials-create *';
     const { ns, frames, els } = loadDeck();
     assert.equal(ns.SIDECAR_IFRAME_ALLOW, expected);
     ns.reconcileIframeDeck({
@@ -1349,5 +1349,26 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
     assert.equal(parentPosts[0].type, 'close-conversation');
     assert.equal(parentPosts[1].type, 'replace-artifact-comment');
     assert.equal(parentPosts[2].payload.fallbackConversationId, 'conv-1');
+
+    // 2.41.3: child relays remove-artifact-comment, open-external, and connect-plugin with strict payload sanitization
+    parentPosts.length = 0;
+    for (const msg of [
+      { type: 'remove-artifact-comment', payload: { id: '  notes:1  ' } },
+      { type: 'remove-artifact-comment', payload: { id: '   ' } },
+      { type: 'open-external', payload: { url: 'https://example.com/guide?a=1' } },
+      { type: 'open-external', payload: { url: 'javascript:alert(1)' } },
+      { type: 'open-external', payload: { url: 'https://user:secret@example.com/' } },
+      { type: 'connect-plugin', payload: { pluginIds: ['alpha-1', 'alpha-1', 'BAD!', 'beta_2', 'gamma', 'delta', 'epsilon'] } },
+      { type: 'connect-plugin', payload: { pluginIds: ['INVALID!'] } },
+    ]) {
+      msgListeners.forEach((fn) =>
+        fn({ source: notesFrame.contentWindow, origin: 'http://127.0.0.1:51099', data: msg }),
+      );
+    }
+    assert.deepEqual(JSON.parse(JSON.stringify(parentPosts)), [
+      { type: 'remove-artifact-comment', payload: { id: 'notes:1' } },
+      { type: 'open-external', payload: { url: 'https://example.com/guide?a=1' } },
+      { type: 'connect-plugin', payload: { pluginIds: ['alpha-1', 'beta_2', 'gamma', 'delta'] } },
+    ]);
   });
 });

@@ -102,9 +102,56 @@
     'new-conversation',
     'add-artifact-comment',
     'replace-artifact-comment',
+    'remove-artifact-comment',
+    'open-external',
+    'connect-plugin',
     'sidecar-key-event',
     'request-credential-refresh',
   ]);
+
+  const RELAY_PLUGIN_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+  const RELAY_MAX_URL_LEN = 8192;
+  const RELAY_MAX_PLUGINS = 4;
+
+  const sanitizeChildHostRelayMessage = (type, data) => {
+    const payload = data?.payload;
+    if (type === 'remove-artifact-comment') {
+      const id = typeof payload?.id === 'string' ? payload.id.trim() : '';
+      return id ? { type, payload: { id } } : null;
+    }
+    if (type === 'open-external') {
+      const rawUrl = typeof payload?.url === 'string' ? payload.url.trim() : '';
+      if (!rawUrl || rawUrl.length > RELAY_MAX_URL_LEN) return null;
+      let parsed;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return null;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password || parsed.href.length > RELAY_MAX_URL_LEN) return null;
+      return { type, payload: { url: parsed.href } };
+    }
+    if (type === 'connect-plugin') {
+      const rawIds = typeof payload?.pluginIds === 'string'
+        ? [payload.pluginIds]
+        : Array.isArray(payload?.pluginIds)
+          ? payload.pluginIds
+          : [];
+      const seen = new Set();
+      const pluginIds = [];
+      for (const item of rawIds) {
+        if (typeof item !== 'string') continue;
+        const clean = item.trim();
+        if (!RELAY_PLUGIN_ID_RE.test(clean) || seen.has(clean)) continue;
+        seen.add(clean);
+        pluginIds.push(clean);
+        if (pluginIds.length >= RELAY_MAX_PLUGINS) break;
+      }
+      return pluginIds.length > 0 ? { type, payload: { pluginIds } } : null;
+    }
+    return data;
+  };
 
   const findDeckSidecarByWindow = (src) => {
     if (!src) return null;
@@ -204,7 +251,8 @@
       } else if (type === 'artifact-comment-removed') {
         broadcastToChildFrames(event.data);
       } else if (isChildHostRelay && window.parent && window.parent !== window) {
-        window.parent.postMessage(event.data, '*');
+        const safeMsg = sanitizeChildHostRelayMessage(type, event.data);
+        if (safeMsg) window.parent.postMessage(safeMsg, '*');
       }
     });
   };
