@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -2106,6 +2106,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.equal(res.sidecarId, 'hangar/hangar');
       assert.equal(res.migratedStandalone, true);
       assert.equal(lstatSync(join(pluginsDir, 'hangar')).isSymbolicLink(), true);
+      assert.equal(realpathSync(join(pluginsDir, 'hangar')), realpathSync(res.linkedTo));
       assert.equal(
         readJsonSafe(join(pluginsDir, 'hangar', 'package.json'), {}).version,
         '9.5.0',
@@ -2301,8 +2302,130 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.equal(readJsonSafe(join(pluginsDir, 'hangar', 'package.json'), {}).version, '1.0.0');
       assert.equal(readJsonSafe(agyCfgPath, {}).plugins?.hangar, undefined);
       assert.equal(readJsonSafe(agyCfgPath, {}).sidecars?.hangar?.enabled, true);
+
+      // When the prior plugins/hangar symlink is dangling, remove the new unactivated link rather than leaving it behind
+      const danglingTarget = join(dir, 'dangling-old-hangar');
+      mkdirSync(danglingTarget, { recursive: true });
+      rmSync(join(pluginsDir, 'hangar'), { force: true });
+      symlinkSync(danglingTarget, join(pluginsDir, 'hangar'), process.platform === 'win32' ? 'junction' : 'dir');
+      rmSync(danglingTarget, { recursive: true, force: true });
+      await assert.rejects(
+        selfUpdateHangar({
+          version: '9.5.0',
+          packagesDir,
+          sidecarsDir,
+          pluginsDir,
+          configPath: hangarCfgPath,
+          agyConfigPath: agyCfgPath,
+          homeDir: dir,
+          fetchFn: async () => ({ ok: false }),
+          rpcFn: async (method) => {
+            if (method === 'JetboxWriteState') {
+              throw new Error('JetboxWriteState unavailable');
+            }
+            return { ok: true };
+          },
+          execFn: (cmd, args) => {
+            if (cmd === 'git' && args[0] === 'clone') {
+              const dest = args[args.length - 1];
+              mkdirSync(join(dest, 'sidecars', 'hangar'), { recursive: true });
+              writeJsonNoBom(join(dest, 'package.json'), { name: 'antigravity-hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'plugin.json'), { name: 'hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+              writeJsonNoBom(join(dest, 'sidecars', 'hangar', 'sidecar.json'), { command: 'node', args: ['../../launch.mjs'] });
+            }
+          },
+          delayMs: 0,
+        }),
+        /JetboxWriteState unavailable/,
+      );
+      assert.throws(() => lstatSync(join(pluginsDir, 'hangar')), { code: 'ENOENT' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('selfUpdateHangar does not disable or kill standalone hangar when hangar/hangar activation fails', async () => {
+    for (const deferRestart of [false, true]) {
+      const dir = mkdtempSync(join(tmpdir(), `hangar-plugin-actfail-${deferRestart ? 'defer' : 'sync'}-`));
+      try {
+        const sidecarsDir = join(dir, 'sidecars');
+        const pluginsDir = join(dir, 'plugins');
+        const packagesDir = join(dir, 'packages');
+        const hangarCfgPath = join(dir, 'hangar.json');
+        const agyCfgPath = join(dir, 'config.json');
+        const oldPkgDir = join(packagesDir, 'hangar@1.0.0');
+        mkdirSync(oldPkgDir, { recursive: true });
+        writeJsonNoBom(join(oldPkgDir, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+        writeJsonNoBom(join(oldPkgDir, 'package.json'), { name: 'antigravity-hangar', version: '1.0.0' });
+        mkdirSync(sidecarsDir, { recursive: true });
+        symlinkSync(oldPkgDir, join(sidecarsDir, 'hangar'), process.platform === 'win32' ? 'junction' : 'dir');
+        writeJsonNoBom(agyCfgPath, { sidecars: { hangar: { enabled: true } } });
+
+        const rpcCalls = [];
+        const killedIds = [];
+        let markKillDone = null;
+        const killDone = new Promise((resolve) => {
+          markKillDone = resolve;
+        });
+
+        const res = await selfUpdateHangar({
+          version: '9.5.0',
+          packagesDir,
+          sidecarsDir,
+          pluginsDir,
+          configPath: hangarCfgPath,
+          agyConfigPath: agyCfgPath,
+          homeDir: dir,
+          deferRestart,
+          fetchFn: async () => ({ ok: false }),
+          killProcessFn: (id) => {
+            killedIds.push(id);
+            markKillDone();
+            return { restarted: false };
+          },
+          rpcFn: async (method, payload) => {
+            rpcCalls.push({ method, payload });
+            if (method === 'ManageSidecar' && payload?.sidecarId === 'hangar/hangar') {
+              throw new Error('plugin activation failed');
+            }
+            return { ok: true };
+          },
+          execFn: (cmd, args) => {
+            if (cmd === 'git' && args[0] === 'clone') {
+              const dest = args[args.length - 1];
+              mkdirSync(join(dest, 'sidecars', 'hangar'), { recursive: true });
+              writeJsonNoBom(join(dest, 'package.json'), { name: 'antigravity-hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'plugin.json'), { name: 'hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+              writeJsonNoBom(join(dest, 'sidecars', 'hangar', 'sidecar.json'), { command: 'node', args: ['../../launch.mjs'] });
+            }
+          },
+          delayMs: 0,
+        });
+
+        assert.equal(res.ok, true);
+        assert.equal(res.migratedStandalone, true);
+        if (deferRestart) {
+          await killDone;
+          assert.deepEqual(killedIds, ['hangar/hangar']);
+        } else {
+          assert.equal(res.activation.activated, false);
+          assert.deepEqual(killedIds, []);
+        }
+        assert.equal(
+          rpcCalls.some(
+            (c) =>
+              c.method === 'ManageSidecar' &&
+              c.payload?.action === 'SIDECAR_ACTION_DISABLE' &&
+              c.payload?.sidecarId === 'hangar',
+          ),
+          false,
+          `expected no DISABLE RPC for standalone hangar (deferRestart=${deferRestart}), got: ${JSON.stringify(rpcCalls)}`,
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
   });
 });

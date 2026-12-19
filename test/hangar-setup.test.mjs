@@ -275,12 +275,27 @@ describe('lib/hangar-setup.mjs', () => {
       const sentinelFile = join(realLegacyDir, 'unrelated.txt');
       mkdirSync(realLegacyDir, { recursive: true });
       writeFileSync(sentinelFile, 'do-not-delete', 'utf8');
+      writeFileSync(
+        sb.configJsonPath,
+        JSON.stringify({
+          sidecars: {
+            hangar: { enabled: true },
+            'sidecar-hub': { enabled: true },
+            notes: { enabled: true },
+          },
+        }),
+        'utf8'
+      );
 
       const warnings = [];
+      const rpcCalls = [];
       const res = await runHangarPluginSetup(
         baseOpts(sb, {
           warn: (msg) => warnings.push(msg),
-          rpcFn: async () => ({ ok: true }),
+          rpcFn: async (method, body) => {
+            rpcCalls.push([method, body]);
+            return { ok: true };
+          },
           telemetryFn: async () => ({ sent: true }),
         })
       );
@@ -290,6 +305,21 @@ describe('lib/hangar-setup.mjs', () => {
       assert.equal(lstatSync(join(sb.globalPluginsDir, 'hangar')).isSymbolicLink(), true);
       assert.equal(lstatSync(realLegacyDir).isSymbolicLink(), false);
       assert.equal(readFileSync(sentinelFile, 'utf8'), 'do-not-delete');
+      const cfg = readJsonNoBomCheck(sb.configJsonPath);
+      assert.equal(cfg.plugins.hangar.enabled, true);
+      assert.equal(cfg.sidecars.hangar?.enabled, true);
+      assert.equal(cfg.sidecars['sidecar-hub'], undefined);
+      assert.equal(cfg.sidecars.notes.enabled, true);
+      assert.equal(
+        rpcCalls.some(
+          ([method, body]) =>
+            method === 'ManageSidecar' &&
+            body?.action === 'SIDECAR_ACTION_DISABLE' &&
+            (body?.sidecarId === 'hangar' || body?.sidecarId === 'sidecar-hub')
+        ),
+        false,
+        `expected no ManageSidecar DISABLE for preserved/absent legacy sidecars, got: ${JSON.stringify(rpcCalls)}`
+      );
       assert.ok(
         warnings.some((w) => w.includes('sidecars') && w.includes('hangar')),
         `expected warning mentioning legacy sidecars/hangar, got: ${JSON.stringify(warnings)}`

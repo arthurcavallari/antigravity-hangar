@@ -1409,6 +1409,20 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
         }),
       });
       assert.equal(sandboxedCatalog.hangar.installedVersion, HANGAR_VERSION);
+
+      // 5. Dangling plugins/hangar symlink falls back to sidecars/hangar real-folder guard
+      const realSidecarDir = join(dir, 'real-sidecars', 'hangar');
+      mkdirSync(realSidecarDir, { recursive: true });
+      writeJsonNoBom(join(realSidecarDir, 'package.json'), { name: 'antigravity-hangar', version: '1.2.3' });
+      const danglingPluginsDir = join(dir, 'dangling-plugins');
+      mkdirSync(danglingPluginsDir, { recursive: true });
+      const danglingTarget = join(dir, 'removed-plugin-target');
+      mkdirSync(danglingTarget, { recursive: true });
+      createSidecarLink(danglingTarget, join(danglingPluginsDir, 'hangar'));
+      rmSync(danglingTarget, { recursive: true, force: true });
+      const danglingUpd = getCachedHangarUpdate(join(dir, 'real-sidecars'), danglingPluginsDir);
+      assert.equal(danglingUpd.installedVersion, '1.2.3');
+      assert.equal(danglingUpd.updateAvailable, false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -14,14 +14,14 @@ import { enrichSidecarList } from '../lib/state-orchestrator.mjs';
 import { resolveSidecarIconInfo, serveSidecarIcon } from '../lib/sidecar-icons.mjs';
 import { installRemotePlugin, listInstalledPlugins, uninstallPlugin } from '../lib/plugin-installer.mjs';
 import { inspectInstalledPluginHealth } from '../lib/plugin-diagnostics.mjs';
-import { collectHeartbeatTelemetry } from '../lib/telemetry.mjs';
+import { classifyInstallError, collectHeartbeatTelemetry } from '../lib/telemetry.mjs';
 import { syncQuoteWithHostWindow } from '../lib/jetbox-rpc-policy.mjs';
 
 describe('Hangar plugin self-identity and self-protection', () => {
   it('identifies standalone, plugin, and versioned Hangar IDs', () => {
     assert.equal(PLUGIN_ID, 'hangar');
     assert.equal(PLUGIN_SIDECAR_ID, 'hangar/hangar');
-    for (const id of ['hangar', 'sidecar-hub', 'hangar/hangar', 'hangar/main', 'HANGAR/Hangar']) {
+    for (const id of ['hangar', 'sidecar-hub', 'hangar/hangar', 'hangar/main', 'HANGAR/Hangar', 'hangar@1.8.0/hangar']) {
       assert.equal(isHangarSidecarId(id), true, id);
     }
     assert.equal(isHangarSidecarId('hangar-extra'), false);
@@ -63,6 +63,7 @@ describe('Hangar plugin self-identity and self-protection', () => {
         [
           { sidecarId: 'hangar', config: { hasWebUi: true } },
           { sidecarId: 'hangar/hangar', parentPluginId: 'hangar', config: { hasWebUi: true } },
+          { sidecarId: 'hangar@1.8.0/hangar', parentPluginId: 'hangar@1.8.0', config: { hasWebUi: true } },
           { sidecarId: 'notes', config: { hasWebUi: true, displayName: 'Notes' } },
         ],
         { sidecars: {}, plugins: {} },
@@ -71,7 +72,9 @@ describe('Hangar plugin self-identity and self-protection', () => {
       assert.deepEqual(sidecars.map((s) => s.sidecarId), ['notes']);
 
       assert.equal(resolveSidecarIconInfo({ sidecarId: 'hangar/hangar', pluginPath: hangarPlug }, { pluginsDir }), null);
+      assert.equal(resolveSidecarIconInfo({ sidecarId: 'hangar@1.8.0/hangar', pluginPath: hangarVerPlug }, { pluginsDir }), null);
       assert.equal((await serveSidecarIcon('hangar/hangar', { pluginsDir, rpcFn: null })).status, 404);
+      assert.equal((await serveSidecarIcon('hangar@1.8.0/hangar', { pluginsDir, rpcFn: null })).status, 404);
 
       const listedPlugins = listInstalledPlugins(pluginsRes, { plugins: {} }, { pluginsDir });
       assert.deepEqual(listedPlugins.map((p) => p.dir), ['other-tool']);
@@ -97,6 +100,10 @@ describe('Hangar plugin self-identity and self-protection', () => {
     await assert.rejects(
       () => uninstallPlugin({ pluginId: 'hangar' }),
       /protected/i
+    );
+    assert.equal(
+      classifyInstallError(new Error('Cannot install protected plugin: "hangar"')),
+      'validation_failed'
     );
 
     const dir = mkdtempSync(join(tmpdir(), 'hangar-disguised-'));
@@ -126,33 +133,53 @@ describe('Hangar plugin self-identity and self-protection', () => {
     }
   });
 
-  it('syncQuoteWithHostWindow matches both plugin://hangar-<port> and plugin://hangar--hangar-<port> frames', async () => {
-    const wsUrls = [];
-    class FakeWs {
-      constructor(url) {
-        wsUrls.push(url);
-        queueMicrotask(() => {
-          this.onopen?.();
-          this.onmessage?.({ data: JSON.stringify({ id: 1, result: { result: { value: 'staged' } } }) });
-        });
+  it('syncQuoteWithHostWindow matches legacy and plugin hangar frames and rejects hangar-extra or unanchored URLs', async () => {
+    const runProbe = async (targets) => {
+      const wsUrls = [];
+      class FakeWs {
+        constructor(url) {
+          wsUrls.push(url);
+          queueMicrotask(() => {
+            this.onopen?.();
+            this.onmessage?.({ data: JSON.stringify({ id: 1, result: { result: { value: 'staged' } } }) });
+          });
+        }
+        send() {}
+        close() {}
       }
-      send() {}
-      close() {}
-    }
-    const res = await syncQuoteWithHostWindow({
-      conversationId: 'conv-42',
-      terminalId: 't-1',
-      cdpPort: 9222,
-      fetchFn: async () => ({
-        json: async () => [
-          { id: 'p1', type: 'page', title: 'Other', url: 'http://localhost/other', webSocketDebuggerUrl: 'ws://other' },
-          { id: 'p2', type: 'page', title: 'Hub', url: 'http://localhost/hub', webSocketDebuggerUrl: 'ws://target-page' },
-          { id: 'f1', type: 'iframe', parentId: 'p2', url: 'plugin://hangar--hangar-61676/?conversationId=conv-42' },
-        ],
-      }),
-      WebSocketClass: FakeWs,
-    });
-    assert.equal(res.ok, true);
-    assert.deepEqual(wsUrls, ['ws://target-page']);
+      const res = await syncQuoteWithHostWindow({
+        conversationId: 'conv-42',
+        terminalId: 't-1',
+        cdpPort: 9222,
+        fetchFn: async () => ({ json: async () => targets }),
+        WebSocketClass: FakeWs,
+      });
+      return { res, wsUrls };
+    };
+
+    const pluginMatch = await runProbe([
+      { id: 'p1', type: 'page', title: 'Other', url: 'http://localhost/other', webSocketDebuggerUrl: 'ws://other' },
+      { id: 'p2', type: 'page', title: 'Hub', url: 'http://localhost/hub', webSocketDebuggerUrl: 'ws://target-page' },
+      { id: 'f1', type: 'iframe', parentId: 'p2', url: 'plugin://hangar--hangar-61676/?conversationId=conv-42' },
+    ]);
+    assert.equal(pluginMatch.res.ok, true);
+    assert.deepEqual(pluginMatch.wsUrls, ['ws://target-page']);
+
+    const legacyMatch = await runProbe([
+      { id: 'p1', type: 'page', title: 'Legacy', url: 'http://localhost/legacy', webSocketDebuggerUrl: 'ws://legacy-page' },
+      { id: 'p2', type: 'page', title: 'Hub', url: 'http://localhost/hub', webSocketDebuggerUrl: 'ws://hub-fallback' },
+      { id: 'f1', type: 'iframe', parentId: 'p1', url: 'plugin://hangar-61676/?conversationId=conv-42' },
+    ]);
+    assert.equal(legacyMatch.res.ok, true);
+    assert.deepEqual(legacyMatch.wsUrls, ['ws://legacy-page']);
+
+    const negativeMatch = await runProbe([
+      { id: 'p1', type: 'page', title: 'Extra', url: 'http://localhost/extra', webSocketDebuggerUrl: 'ws://extra-page' },
+      { id: 'p2', type: 'page', title: 'Hub', url: 'http://localhost/hub', webSocketDebuggerUrl: 'ws://hub-fallback' },
+      { id: 'f1', type: 'iframe', parentId: 'p1', url: 'plugin://hangar-extra-61676/?conversationId=conv-42' },
+      { id: 'f2', type: 'iframe', parentId: 'p1', url: 'https://example.test/?next=plugin://hangar-61676/&conversationId=conv-42' },
+    ]);
+    assert.equal(negativeMatch.res.ok, true);
+    assert.deepEqual(negativeMatch.wsUrls, ['ws://hub-fallback']);
   });
 });
