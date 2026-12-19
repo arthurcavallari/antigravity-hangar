@@ -25,7 +25,7 @@
         "verified": true
       },
       "funding": "https://github.com/sponsors/arthurcavallari",
-      "latestVersion": "1.9.1",
+      "latestVersion": "1.10.0",
       "pricing": "free",
       "categories": [
         "telemetry",
@@ -59,7 +59,7 @@
         "verified": true
       },
       "funding": "https://github.com/sponsors/arthurcavallari",
-      "latestVersion": "1.0.3",
+      "latestVersion": "1.1.0",
       "pricing": "free",
       "categories": [
         "productivity"
@@ -92,7 +92,7 @@
         "verified": true
       },
       "funding": "https://github.com/sponsors/arthurcavallari",
-      "latestVersion": "0.5.2",
+      "latestVersion": "0.6.0",
       "pricing": "free",
       "categories": [
         "productivity"
@@ -101,8 +101,8 @@
       "license": "MIT",
       "homepage": "https://github.com/arthurcavallari/agy-plugin-porter",
       "release": {
-        "tarballUrl": "https://github.com/arthurcavallari/agy-plugin-porter/releases/download/v0.5.2/agy-plugin-porter-plugin-0.5.2.tgz",
-        "sha256": "78c9b099647cf6840888a6f199eaca2b89f353b82bfd061bfcc2ec31d41dc265"
+        "tarballUrl": "https://github.com/arthurcavallari/agy-plugin-porter/releases/download/v0.6.0/agy-plugin-porter-plugin-0.6.0.tgz",
+        "sha256": "d989364c2504314bc58fd4511a9acd4e81d1ab4ff62603ebfaaad4bab07f1991"
       }
     },
     {
