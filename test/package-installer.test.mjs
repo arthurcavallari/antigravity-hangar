@@ -2256,10 +2256,51 @@ describe('Hangar package installer, local linker, and capability inspector', () 
         /JetboxWriteState unavailable/,
       );
 
+      assert.equal(existsSync(join(pluginsDir, 'hangar')), false);
       assert.equal(lstatSync(join(sidecarsDir, 'hangar')).isSymbolicLink(), true);
       assert.equal(readJsonSafe(join(sidecarsDir, 'hangar', 'package.json'), {}).version, '1.0.0');
-      assert.equal(readJsonSafe(agyCfgPath, {}).sidecars?.hangar?.enabled, true);
+      const agyCfg = readJsonSafe(agyCfgPath, {});
+      assert.equal(agyCfg.plugins?.hangar, undefined);
+      assert.equal(agyCfg.sidecars?.hangar?.enabled, true);
       assert.deepEqual(rpcCalls.map((c) => c.method), ['JetboxWriteState']);
+
+      // When a prior plugins/hangar symlink existed, roll it back to its previous target
+      mkdirSync(pluginsDir, { recursive: true });
+      symlinkSync(oldPkgDir, join(pluginsDir, 'hangar'), process.platform === 'win32' ? 'junction' : 'dir');
+      await assert.rejects(
+        selfUpdateHangar({
+          version: '9.5.0',
+          packagesDir,
+          sidecarsDir,
+          pluginsDir,
+          configPath: hangarCfgPath,
+          agyConfigPath: agyCfgPath,
+          homeDir: dir,
+          fetchFn: async () => ({ ok: false }),
+          rpcFn: async (method) => {
+            if (method === 'JetboxWriteState') {
+              throw new Error('JetboxWriteState unavailable');
+            }
+            return { ok: true };
+          },
+          execFn: (cmd, args) => {
+            if (cmd === 'git' && args[0] === 'clone') {
+              const dest = args[args.length - 1];
+              mkdirSync(join(dest, 'sidecars', 'hangar'), { recursive: true });
+              writeJsonNoBom(join(dest, 'package.json'), { name: 'antigravity-hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'plugin.json'), { name: 'hangar', version: '9.5.0' });
+              writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+              writeJsonNoBom(join(dest, 'sidecars', 'hangar', 'sidecar.json'), { command: 'node', args: ['../../launch.mjs'] });
+            }
+          },
+          delayMs: 0,
+        }),
+        /JetboxWriteState unavailable/,
+      );
+      assert.equal(lstatSync(join(pluginsDir, 'hangar')).isSymbolicLink(), true);
+      assert.equal(readJsonSafe(join(pluginsDir, 'hangar', 'package.json'), {}).version, '1.0.0');
+      assert.equal(readJsonSafe(agyCfgPath, {}).plugins?.hangar, undefined);
+      assert.equal(readJsonSafe(agyCfgPath, {}).sidecars?.hangar?.enabled, true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
