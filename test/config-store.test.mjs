@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  applyHangarLayoutUpdateRequest,
   assertValidSidecarId,
   buildChildIframeUrl,
   isHangarConfigUnparseable,
@@ -12,6 +13,7 @@ import {
   peekHangarConfig,
   readJsonSafe,
   reconcileChildWorkspacePermissions,
+  resolveHangarManifestPaths,
   saveHangarConfig,
   syncHangarToolbarPin,
   updateSidecarRule,
@@ -793,6 +795,117 @@ describe('config-store and child iframe URL normalization', () => {
       assert.equal(layoutOff.pinToToolbar, false);
       assert.equal(syncHangarToolbarPin(scPath, false), true);
       assert.equal(readFileSync(scPath, 'utf8'), cleanRaw, 'disabling pinToToolbar must delete show_in_toolbar cleanly');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolveHangarManifestPaths & applyHangarLayoutUpdateRequest patch plugin sidecars/hangar/sidecar.json without dirtying root sidecar.json', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-multi-manifest-pin-'));
+    try {
+      const cfgPath = join(dir, 'hangar.json');
+      const repoDir = join(dir, 'repo');
+      const nestedDir = join(repoDir, 'sidecars', 'hangar');
+      const pluginsDir = join(dir, 'plugins');
+      const sidecarsDir = join(dir, 'sidecars');
+      mkdirSync(nestedDir, { recursive: true });
+      mkdirSync(pluginsDir, { recursive: true });
+      mkdirSync(sidecarsDir, { recursive: true });
+
+      const makeManifest = (args) => ({
+        command: 'node',
+        args,
+        display_name: 'Hangar',
+        has_web_ui: true,
+        ui_config: {
+          display_name: 'Hangar',
+          views: [{ entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE', path: '/', title: 'Hangar' }],
+        },
+      });
+      const rootManifestPath = join(repoDir, 'sidecar.json');
+      const nestedManifestPath = join(nestedDir, 'sidecar.json');
+      writeJsonNoBom(rootManifestPath, makeManifest(['launch.mjs']));
+      writeJsonNoBom(nestedManifestPath, makeManifest(['../../launch.mjs']));
+      const cleanRootRaw = readFileSync(rootManifestPath, 'utf8');
+      const cleanNestedRaw = readFileSync(nestedManifestPath, 'utf8');
+
+      const pluginLink = join(pluginsDir, 'hangar');
+      symlinkSync(repoDir, pluginLink, process.platform === 'win32' ? 'junction' : 'dir');
+
+      const expectedPluginManifest = join(pluginsDir, 'hangar', 'sidecars', 'hangar', 'sidecar.json');
+      assert.deepEqual(
+        resolveHangarManifestPaths({ sidecarsDir, pluginsDir }),
+        [expectedPluginManifest]
+      );
+
+      applyHangarLayoutUpdateRequest(
+        { pinToToolbar: true },
+        null,
+        { configPath: cfgPath, sidecarsDir, pluginsDir }
+      );
+      await new Promise((r) => setTimeout(r, 120));
+
+      assert.equal(
+        readJsonSafe(nestedManifestPath, {}).ui_config.views[0].show_in_toolbar,
+        true
+      );
+      assert.equal(
+        readFileSync(rootManifestPath, 'utf8'),
+        cleanRootRaw,
+        'root sidecar.json must remain untouched'
+      );
+
+      applyHangarLayoutUpdateRequest(
+        { pinToToolbar: false },
+        null,
+        { configPath: cfgPath, sidecarsDir, pluginsDir }
+      );
+      await new Promise((r) => setTimeout(r, 120));
+
+      assert.equal(
+        readFileSync(nestedManifestPath, 'utf8'),
+        cleanNestedRaw,
+        'disabling pinToToolbar must restore clean nested sidecar.json byte-for-byte'
+      );
+      assert.equal(
+        readFileSync(rootManifestPath, 'utf8'),
+        cleanRootRaw,
+        'root sidecar.json must remain untouched after unpinning'
+      );
+
+      symlinkSync(nestedDir, join(sidecarsDir, 'hangar'), process.platform === 'win32' ? 'junction' : 'dir');
+      assert.deepEqual(
+        resolveHangarManifestPaths({ sidecarsDir, pluginsDir }),
+        [expectedPluginManifest],
+        'duplicate symlink/junction to the same manifest must be deduplicated by realpath'
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolveHangarManifestPaths isolates custom sidecarsDir from host GLOBAL_PLUGINS_DIR when pluginsDir is omitted', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hangar-manifest-sandbox-'));
+    try {
+      const sidecarsDir = join(dir, 'sidecars');
+      const standaloneDir = join(sidecarsDir, 'hangar');
+      mkdirSync(standaloneDir, { recursive: true });
+      const standaloneManifest = join(standaloneDir, 'sidecar.json');
+      writeJsonNoBom(standaloneManifest, {
+        command: 'node',
+        args: ['launch.mjs'],
+        display_name: 'Hangar',
+        has_web_ui: true,
+        ui_config: {
+          display_name: 'Hangar',
+          views: [{ entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE', path: '/', title: 'Hangar' }],
+        },
+      });
+
+      assert.deepEqual(
+        resolveHangarManifestPaths({ sidecarsDir }),
+        [standaloneManifest]
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
