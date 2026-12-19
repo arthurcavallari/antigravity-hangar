@@ -14,7 +14,7 @@ import { exitWithLanguageServer } from 'antigravity-sidecar-kit/lifecycle';
 import { registerStateSyncRoutes } from 'antigravity-sidecar-kit/state-sync';
 import { UI_SCRIPTS } from './lib/constants.mjs';
 import { fetchHangarState, manageChildSidecar, serveSidecarIcon } from './lib/state-orchestrator.mjs';
-import { loadHangarConfig, reconcileChildWorkspacePermissions, updateSidecarRule, updateHangarLayout } from './lib/config-store.mjs';
+import { applyHangarLayoutUpdateRequest, loadHangarConfig, reconcileChildWorkspacePermissions, updateSidecarRule } from './lib/config-store.mjs';
 import { promoteTerminalSideChat, renameTerminalSideChat } from './lib/jetbox-sidechat.mjs';
 import { installAsyncSidecarAgentRoutes } from './lib/ls-rpc.mjs';
 import {
@@ -73,7 +73,7 @@ app.api('/api/rules/update', withMutate((d) => updateSidecarRule(String(d?.sidec
   restoreSavedGlobs: Boolean(d?.restoreSavedGlobs),
   autoHibernate: d?.autoHibernate,
 })), 'POST');
-app.api('/api/layout/update', withMutate((d) => updateHangarLayout(d || {})), 'POST');
+app.api('/api/layout/update', withMutate((d, ctx) => applyHangarLayoutUpdateRequest(d || {}, ctx)), 'POST');
 app.api('/api/sidecar/manage', withMutate((d) => manageChildSidecar(String(d?.sidecarId || ''), String(d?.action || ''))), 'POST');
 app.api('/api/sidecar/icon', guardApi((d) => serveSidecarIcon(d?.id, { ResponseClass: Response })), 'GET');
 app.api('/api/sidechat/rename', withMutate((d) => renameTerminalSideChat(d || {})), 'POST');

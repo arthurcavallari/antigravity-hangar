@@ -5,9 +5,11 @@
   const childDynamicTitles = new Map();
   let latestThemeEvent = null;
   let latestWorkspaceEvent = null;
+  let latestKeybindingsEvent = null;
   let lastConfigThemeSig = '';
   let hasLiveHostTheme = false;
   ns.getLatestThemeEvent = () => latestThemeEvent;
+  ns.getLatestKeybindingsEvent = () => latestKeybindingsEvent;
   ns.getChildDynamicTitle = (sidecarId) => childDynamicTitles.get(sidecarId) || '';
   ns.VISIBILITY_MESSAGE_TYPE = 'sidecar-visibility';
 
@@ -96,8 +98,10 @@
   const CHILD_HOST_RELAY_TYPES = new Set([
     'toggle-aux-pane',
     'toggle-conversation',
+    'close-conversation',
     'new-conversation',
     'add-artifact-comment',
+    'replace-artifact-comment',
     'sidecar-key-event',
     'request-credential-refresh',
   ]);
@@ -193,6 +197,11 @@
         ns.applyThemePayload(event.data.payload, true);
       } else if (type === 'workspace-change') {
         latestWorkspaceEvent = event.data;
+        broadcastToChildFrames(event.data);
+      } else if (type === 'host-keybindings-change') {
+        latestKeybindingsEvent = event.data;
+        broadcastToChildFrames(event.data);
+      } else if (type === 'artifact-comment-removed') {
         broadcastToChildFrames(event.data);
       } else if (isChildHostRelay && window.parent && window.parent !== window) {
         window.parent.postMessage(event.data, '*');
@@ -419,6 +428,7 @@
         frame.addEventListener('load', () => {
           if (latestThemeEvent) frame.contentWindow?.postMessage(latestThemeEvent, '*');
           if (latestWorkspaceEvent) frame.contentWindow?.postMessage(latestWorkspaceEvent, '*');
+          if (latestKeybindingsEvent) frame.contentWindow?.postMessage(latestKeybindingsEvent, '*');
           postFrameVisibility(frame);
         });
         els.mainViewport.appendChild(frame);

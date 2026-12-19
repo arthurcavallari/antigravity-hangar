@@ -23,7 +23,7 @@ import {
   REPO_ROOT,
   SIDECAR_ID,
 } from './lib/constants.mjs';
-import { loadHangarConfig } from './lib/config-store.mjs';
+import { loadHangarConfig, syncHangarToolbarPin } from './lib/config-store.mjs';
 import { reportCliLifecycleEvent } from './lib/telemetry.mjs';
 
 const LEGACY_JUNCTION_PATH = join(GLOBAL_SIDECARS_DIR, LEGACY_SIDECAR_ID);
@@ -154,6 +154,12 @@ runSidecarSetup({
       loadHangarConfig(HANGAR_CONFIG_PATH);
       console.log(`[${SIDECAR_ID}] Initialized default ${HANGAR_CONFIG_PATH}`);
     }
+  },
+  onBeforeLink: ({ targetSourceDir }) => {
+    syncHangarToolbarPin(
+      join(targetSourceDir, 'sidecar.json'),
+      loadHangarConfig(HANGAR_CONFIG_PATH).layout?.pinToToolbar === true
+    );
   },
   onUninstall: async ({ configJsonPath, removeLinkOrDir: rm }) => {
     await reportCliLifecycleEvent('hangar_uninstall');

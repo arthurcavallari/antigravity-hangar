@@ -49,6 +49,7 @@
           'hideHangarTerminals',
           'showExternalSideQuestions',
           'hideHangarSideQuestions',
+          'pinToToolbar',
         ].filter((k) => patch?.[k] !== undefined);
         if (modeKeys.length) {
           for (const k of modeKeys) state.layout[k] = patch[k];
@@ -58,6 +59,7 @@
           }
         }
         await saveLayoutUpdate(patch);
+        if (patch?.pinToToolbar !== undefined) return;
         await (patch?.autoUpdate ? syncStore() : refreshHangarState());
       },
       onSelfUpdate: async (payload) => {
@@ -215,6 +217,20 @@
                 </div>
               </div>
               <div class="agy-card">
+                <div class="settings-row">
+                  <div class="manager-card-title-group">
+                    <div class="manager-card-title-row">
+                      <span class="manager-card-title">Pin Hangar to Conversation Titlebar</span>
+                    </div>
+                    <div class="settings-card-desc">Add a 1-click Hangar icon button directly to Antigravity 2.39.0+'s conversation header toolbar.</div>
+                  </div>
+                  <agy-toggle-group class="agy-toggle-group" aria-label="Pin Hangar to conversation titlebar">
+                    <button type="button" data-role="pin-toolbar-off" data-value="off" class="agy-toggle-item">Off</button>
+                    <button type="button" data-role="pin-toolbar-on" data-value="on" class="agy-toggle-item">On</button>
+                  </agy-toggle-group>
+                </div>
+              </div>
+              <div class="agy-card">
                 <div class="settings-row settings-row-inline">
                   <div class="manager-card-title-group">
                     <div class="manager-card-title-row">
@@ -342,6 +358,8 @@
       for (const [role, patch, msg] of [
         ['auto-update-off', { autoUpdate: false }, 'Disabled automatic updates.'],
         ['auto-update-on', { autoUpdate: true }, 'Enabled automatic updates.'],
+        ['pin-toolbar-off', { pinToToolbar: false }, 'Unpinned Hangar from the conversation titlebar.'],
+        ['pin-toolbar-on', { pinToToolbar: true }, 'Pinned Hangar to the conversation titlebar.'],
         ['ext-mode-tab', { extensionsDisplayMode: 'tab' }, 'Showing Extensions as a tab in the tab bar.'],
         ['ext-mode-button', { extensionsDisplayMode: 'button' }, 'Showing Extensions as a top-bar icon button.'],
         ['term-mode-tab', { terminalDisplayMode: 'tab' }, 'Showing Terminal as a tab in the tab bar.'],
@@ -384,6 +402,7 @@
     }
     for (const [onRole, offRole, isOn] of [
       ['auto-update-on', 'auto-update-off', opts.layout?.autoUpdate],
+      ['pin-toolbar-on', 'pin-toolbar-off', opts.layout?.pinToToolbar === true],
       ['ext-mode-button', 'ext-mode-tab', opts.layout?.extensionsDisplayMode === 'button'],
       ['term-mode-button', 'term-mode-tab', opts.layout?.terminalDisplayMode === 'button'],
       ['engine-direct', 'engine-jetbox', ns.readEngineMode?.() === 'direct'],
