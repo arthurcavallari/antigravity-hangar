@@ -98,7 +98,10 @@ runSidecarSetup({
   version: HANGAR_VERSION,
   requiredFiles: [
     'package.json',
+    'plugin.json',
+    'assets/logo.svg',
     'sidecar.json',
+    'sidecars/hangar/sidecar.json',
     'registry.json',
     'launch.mjs',
     'server.mjs',

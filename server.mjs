@@ -12,7 +12,7 @@ import {
 import { registerUiRoutes } from 'antigravity-sidecar-kit';
 import { exitWithLanguageServer } from 'antigravity-sidecar-kit/lifecycle';
 import { registerStateSyncRoutes } from 'antigravity-sidecar-kit/state-sync';
-import { UI_SCRIPTS } from './lib/constants.mjs';
+import { UI_SCRIPTS, getActiveHangarSidecarId } from './lib/constants.mjs';
 import { fetchHangarState, manageChildSidecar, serveSidecarIcon } from './lib/state-orchestrator.mjs';
 import { applyHangarLayoutUpdateRequest, loadHangarConfig, reconcileChildWorkspacePermissions, updateSidecarRule } from './lib/config-store.mjs';
 import { promoteTerminalSideChat, renameTerminalSideChat } from './lib/jetbox-sidechat.mjs';
@@ -106,7 +106,7 @@ registerTerminalRoutes(app, {
   getHideHangarSideQuestions: () => loadHangarConfig().layout?.hideHangarSideQuestions === true,
 });
 const stateSync = registerStateSyncRoutes(app, {
-  sidecarId: 'hangar',
+  sidecarId: getActiveHangarSidecarId(),
   initialState: () => ({ status: 'running', lastMutationTs: 0 }),
   mcpTools: [{
     name: 'manage_sidecar',
