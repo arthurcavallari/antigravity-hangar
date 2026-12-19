@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <!-- Antigravity Hangar Logo -->
+  <style>
+    .tile {
+      transform-box: view-box;
+      transform-origin: 64px 64px;
+      stroke: #10b981;
+      stroke-width: 6;
+    }
+    .inner-h {
+      transform-box: view-box;
+      transform-origin: 64px 64px;
+      transform: scale(0.69);
+    }
+    @media (max-width: 20.9px), (max-height: 20.9px) {
+      .tile {
+        transform: scale(1.07);
+        stroke-width: 7;
+      }
+      .inner-h {
+        transform: scale(0.77);
+      }
+    }
+  </style>
+  <defs>
+    <radialGradient id="tile_bg" cx="64" cy="34" r="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f3f30"/>
+      <stop offset="100%" stop-color="#061913"/>
+    </radialGradient>
+    <path id="h_body" d="
+      M 28 14
+      C 37 14, 43 20, 43 29
+      L 43 46
+      C 43 51, 47 52, 64 52
+      C 81 52, 85 51, 85 46
+      L 85 29
+      C 85 20, 91 14, 100 14
+      C 107 14, 112 18, 114 26
+      C 119 50, 119 78, 114 102
+      C 112 110, 107 114, 100 114
+      C 91 114, 85 108, 85 99
+      L 85 82
+      C 85 77, 81 76, 64 76
+      C 47 76, 43 77, 43 82
+      L 43 99
+      C 43 108, 37 114, 28 114
+      C 21 114, 16 110, 14 102
+      C 9 78, 9 50, 14 26
+      C 16 18, 21 14, 28 14 Z
+    "/>
+    <linearGradient id="em_bright" x1="16" y1="14" x2="112" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="50%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <radialGradient id="gold_glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(64 64) scale(34 19)">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="46%" stop-color="#facc15"/>
+      <stop offset="74%" stop-color="#f59e0b" stop-opacity="0.72"/>
+      <stop offset="93%" stop-color="#34d399" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="h_clip">
+      <use href="#h_body"/>
+    </clipPath>
+  </defs>
+
+  <rect class="tile" x="11" y="11" width="106" height="106" rx="26" fill="url(#tile_bg)"/>
+
+  <g class="inner-h">
+    <use href="#h_body" fill="url(#em_bright)"/>
+    <g clip-path="url(#h_clip)">
+      <rect x="0" y="0" width="128" height="128" fill="url(#gold_glow)"/>
+    </g>
+  </g>
+</svg>

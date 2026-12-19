@@ -12,7 +12,7 @@ import {
 import { registerUiRoutes } from 'antigravity-sidecar-kit';
 import { exitWithLanguageServer } from 'antigravity-sidecar-kit/lifecycle';
 import { registerStateSyncRoutes } from 'antigravity-sidecar-kit/state-sync';
-import { UI_SCRIPTS } from './lib/constants.mjs';
+import { UI_SCRIPTS, getActiveHangarSidecarId } from './lib/constants.mjs';
 import { fetchHangarState, manageChildSidecar, serveSidecarIcon } from './lib/state-orchestrator.mjs';
 import { applyHangarLayoutUpdateRequest, loadHangarConfig, reconcileChildWorkspacePermissions, updateSidecarRule } from './lib/config-store.mjs';
 import { promoteTerminalSideChat, renameTerminalSideChat } from './lib/jetbox-sidechat.mjs';
@@ -31,16 +31,19 @@ import { inspectInstalledPluginHealth, isAuthorizedSidecarRequest } from './lib/
 import { fetchRegistry } from './lib/registry-catalog.mjs';
 import { registerTerminalRoutes } from './lib/terminal-manager.mjs';
 
-const UI_DIR = join(realpathSync(dirname(fileURLToPath(import.meta.url))), 'ui');
-const serveAsset = (rel, type) => {
-  const h = createAssetHandler(UI_DIR, rel, type, { ResponseClass: Response });
-  return () => Object.assign(h(), { headers: { 'Cache-Control': 'no-cache' } });
+const ROOT_DIR = realpathSync(dirname(fileURLToPath(import.meta.url)));
+const UI_DIR = join(ROOT_DIR, 'ui');
+const ASSETS_DIR = join(ROOT_DIR, 'assets');
+const serveAsset = (rel, type, { dir = UI_DIR, cacheControl = 'no-cache' } = {}) => {
+  const h = createAssetHandler(dir, rel, type, { ResponseClass: Response });
+  return () => Object.assign(h(), { headers: { 'Cache-Control': cacheControl } });
 };
 const app = new SidecarApp();
 installAsyncSidecarAgentRoutes(app);
 
 app.page('/', serveAsset('index.html', 'text/html; charset=utf-8'));
 app.page('/index.html', serveAsset('index.html', 'text/html; charset=utf-8'));
+app.page('/logo.svg', serveAsset('logo.svg', 'image/svg+xml', { dir: ASSETS_DIR, cacheControl: 'private, max-age=300' }));
 app.page('/compiled_tailwind.css', createAgyCssHandler({ ResponseClass: Response }));
 app.page('/shell.css', createShellCssHandler({ ResponseClass: Response }));
 app.page('/shell.js', createShellClientHandler({ ResponseClass: Response }));
@@ -103,7 +106,7 @@ registerTerminalRoutes(app, {
   getHideHangarSideQuestions: () => loadHangarConfig().layout?.hideHangarSideQuestions === true,
 });
 const stateSync = registerStateSyncRoutes(app, {
-  sidecarId: 'hangar',
+  sidecarId: getActiveHangarSidecarId(),
   initialState: () => ({ status: 'running', lastMutationTs: 0 }),
   mcpTools: [{
     name: 'manage_sidecar',
