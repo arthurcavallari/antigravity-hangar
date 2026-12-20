@@ -18,6 +18,7 @@ import {
   verifyTarballSha256,
 } from '../lib/package-installer.mjs';
 import { installRemotePlugin, previewPluginPort } from '../lib/plugin-installer.mjs';
+import { readHangarManagedReceipt } from '../lib/hangar-setup.mjs';
 import { loadHangarConfig, readJsonSafe, writeJsonNoBom } from '../lib/config-store.mjs';
 import { classifyInstallError } from '../lib/telemetry.mjs';
 
@@ -2106,21 +2107,60 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       assert.equal(res.ok, true);
       assert.equal(res.sidecarId, 'hangar/hangar');
       assert.equal(res.migratedStandalone, true);
-      assert.equal(lstatSync(join(pluginsDir, 'hangar')).isSymbolicLink(), true);
-      assert.equal(realpathSync(join(pluginsDir, 'hangar')), realpathSync(res.linkedTo));
+      const installedPluginDir = join(pluginsDir, 'hangar');
+      assert.equal(lstatSync(installedPluginDir).isSymbolicLink(), false);
+      assert.equal(lstatSync(installedPluginDir).isDirectory(), true);
+      assert.equal(readHangarManagedReceipt(installedPluginDir)?.targetDir, realpathSync(res.linkedTo));
+      assert.equal(existsSync(join(installedPluginDir, 'launch.mjs')), true);
       assert.equal(
-        readJsonSafe(join(pluginsDir, 'hangar', 'package.json'), {}).version,
+        readJsonSafe(join(installedPluginDir, 'plugin.json'), {}).version,
         '9.5.0',
       );
       assert.equal(
-        readJsonSafe(join(pluginsDir, 'hangar', 'sidecars', 'hangar', 'sidecar.json'), {}).ui_config.views[0].show_in_toolbar,
+        readJsonSafe(join(res.linkedTo, 'package.json'), {}).version,
+        '9.5.0',
+      );
+      assert.equal(
+        readJsonSafe(join(installedPluginDir, 'sidecars', 'hangar', 'sidecar.json'), {}).ui_config.views[0].show_in_toolbar,
         true,
       );
       assert.equal(
-        readJsonSafe(join(pluginsDir, 'hangar', 'sidecar.json'), {}).ui_config.views[0].show_in_toolbar,
+        readJsonSafe(join(res.linkedTo, 'sidecar.json'), {}).ui_config.views[0].show_in_toolbar,
         true,
       );
       assert.equal(existsSync(join(sidecarsDir, 'hangar')), false);
+
+      // Subsequent self-update overwrites the managed real-directory bridge in place and rolls back cleanly on JetboxWriteState error
+      await assert.rejects(
+        selfUpdateHangar({
+          version: '9.6.0',
+          packagesDir,
+          sidecarsDir,
+          pluginsDir,
+          configPath: hangarCfgPath,
+          agyConfigPath: agyCfgPath,
+          homeDir: dir,
+          fetchFn: async () => ({ ok: false }),
+          execFn: (cmd, args) => {
+            if (cmd === 'git' && args[0] === 'clone') {
+              const dest = args[args.length - 1];
+              mkdirSync(join(dest, 'sidecars', 'hangar'), { recursive: true });
+              writeJsonNoBom(join(dest, 'package.json'), { name: 'antigravity-hangar', version: '9.6.0' });
+              writeJsonNoBom(join(dest, 'plugin.json'), { name: 'hangar', version: '9.6.0' });
+              writeJsonNoBom(join(dest, 'sidecar.json'), { command: 'node', args: ['launch.mjs'] });
+              writeJsonNoBom(join(dest, 'sidecars', 'hangar', 'sidecar.json'), { command: 'node', args: ['../../launch.mjs'] });
+            }
+          },
+          rpcFn: async (method) => {
+            if (method === 'JetboxWriteState') throw new Error('JetboxWriteState failed');
+            return { ok: true };
+          },
+          delayMs: 0,
+        }),
+        /JetboxWriteState failed/,
+      );
+      assert.equal(readJsonSafe(join(installedPluginDir, 'plugin.json'), {}).version, '9.5.0');
+      assert.equal(readHangarManagedReceipt(installedPluginDir)?.targetDir, realpathSync(res.linkedTo));
 
       const agyCfg = readJsonSafe(agyCfgPath, {});
       assert.equal(agyCfg.plugins?.hangar?.enabled, true);
@@ -2195,7 +2235,7 @@ describe('Hangar package installer, local linker, and capability inspector', () 
           },
           delayMs: 0,
         }),
-        /is a real folder, not a link created by Hangar/,
+        /is a real folder, not managed by Hangar/,
       );
 
       assert.equal(readFileSync(join(realPluginDir, 'manual-marker'), 'utf8'), 'keep-me');

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -8,6 +8,7 @@ import {
   detectWorkspaceSuggestions,
   fetchRegistry,
   getCachedHangarUpdate,
+  isManagedInstall,
   isNewerSemver,
   probeUpstreamVersion,
   readInstalledHangarVersion,
@@ -15,6 +16,7 @@ import {
   runAutoUpdates,
   sortCatalogPackages,
 } from '../lib/registry-catalog.mjs';
+import { installHangarPluginBridge } from '../lib/hangar-setup.mjs';
 import { enrichSidecarList } from '../lib/state-orchestrator.mjs';
 import { loadHangarConfig, readJsonSafe, writeJsonNoBom } from '../lib/config-store.mjs';
 import { GITHUB_REGISTRY_URL, HANGAR_REGISTRY_URL, HANGAR_VERSION } from '../lib/constants.mjs';
@@ -1392,6 +1394,18 @@ describe('marketplace registry catalog and workspace trigger advisor', () => {
       const managedPluginUpd = getCachedHangarUpdate(sidecarsDir, pluginsDir);
       assert.equal(managedPluginUpd.installedVersion, '1.5.0');
       assert.equal(managedPluginUpd.updateAvailable, true);
+
+      // 3b. Hangar-managed real-directory bridge pointing into packagesDir reports plugin version, isManagedInstall, and updateAvailable: true
+      rmSync(realPluginDir, { recursive: true, force: true });
+      mkdirSync(join(pluginPkgDir, 'sidecars', 'hangar'), { recursive: true });
+      writeJsonNoBom(join(pluginPkgDir, 'sidecars', 'hangar', 'sidecar.json'), { command: 'node', args: ['../../launch.mjs'] });
+      installHangarPluginBridge(pluginPkgDir, realPluginDir, { mode: 'copy', version: '1.5.0' });
+      assert.equal(lstatSync(realPluginDir).isSymbolicLink(), false);
+      assert.equal(readInstalledHangarVersion(sidecarsDir, pluginsDir), '1.5.0');
+      assert.equal(isManagedInstall('hangar', pluginsDir, packagesDir), true);
+      const bridgedPluginUpd = getCachedHangarUpdate(sidecarsDir, pluginsDir);
+      assert.equal(bridgedPluginUpd.installedVersion, '1.5.0');
+      assert.equal(bridgedPluginUpd.updateAvailable, true);
 
       // 4. fetchRegistry with custom sidecarsDir and omitted pluginsDir must not read host GLOBAL_PLUGINS_DIR for Hangar
       const emptySidecars = join(dir, 'empty-sidecars');

@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeLinkOrDir } from 'antigravity-sidecar-kit/setup';
 import {
+  isHangarManagedPluginDir,
+  readHangarManagedReceipt,
   removeAgySidecarEntry,
   runHangarPluginSetup,
   updateAgyPluginConfig,
@@ -178,9 +180,13 @@ describe('lib/hangar-setup.mjs', () => {
       assert.equal(res.migratedStandalone, true);
       assert.equal(res.linkedTo, realpathSync(sb.repoDir));
 
-      const pluginLink = join(sb.globalPluginsDir, 'hangar');
-      assert.equal(lstatSync(pluginLink).isSymbolicLink(), true);
-      assert.equal(realpathSync(pluginLink), realpathSync(sb.repoDir));
+      const pluginDir = join(sb.globalPluginsDir, 'hangar');
+      assert.equal(lstatSync(pluginDir).isSymbolicLink(), false);
+      assert.equal(lstatSync(pluginDir).isDirectory(), true);
+      assert.equal(isHangarManagedPluginDir(pluginDir), true);
+      assert.equal(readHangarManagedReceipt(pluginDir)?.targetDir, realpathSync(sb.repoDir));
+      assert.equal(existsSync(join(pluginDir, 'launch.mjs')), true);
+      assert.equal(existsSync(join(pluginDir, 'plugin.json')), true);
 
       assert.equal(existsSync(legacyStandalone), false);
       assert.equal(existsSync(legacyHubLink), false);
@@ -202,11 +208,12 @@ describe('lib/hangar-setup.mjs', () => {
       ]);
       assert.deepEqual(telemetryEvents, ['hangar_setup']);
 
-      const pluginManifestOff = readJsonNoBomCheck(join(sb.repoDir, 'sidecars', 'hangar', 'sidecar.json'));
+      const pluginManifestOff = readJsonNoBomCheck(join(pluginDir, 'sidecars', 'hangar', 'sidecar.json'));
       assert.equal('show_in_toolbar' in pluginManifestOff.ui_config.views[0], false);
 
-      // Re-run with pinToToolbar: true -> patches sidecars/hangar/sidecar.json while leaving root sidecar.json untouched
+      // Re-run with pinToToolbar: true -> patches plugins/hangar/sidecars/hangar/sidecar.json without dirtying repo manifests
       const rootBefore = readFileSync(join(sb.repoDir, 'sidecar.json'), 'utf8');
+      const repoPluginBefore = readFileSync(join(sb.repoDir, 'sidecars', 'hangar', 'sidecar.json'), 'utf8');
       writeFileSync(
         sb.hangarConfigPath,
         JSON.stringify({ layout: { pinToToolbar: true } }, null, 2) + '\n',
@@ -218,9 +225,10 @@ describe('lib/hangar-setup.mjs', () => {
           telemetryFn: async () => ({ sent: true }),
         })
       );
-      const pluginManifestOn = readJsonNoBomCheck(join(sb.repoDir, 'sidecars', 'hangar', 'sidecar.json'));
+      const pluginManifestOn = readJsonNoBomCheck(join(pluginDir, 'sidecars', 'hangar', 'sidecar.json'));
       assert.equal(pluginManifestOn.ui_config.views[0].show_in_toolbar, true);
       assert.equal(readFileSync(join(sb.repoDir, 'sidecar.json'), 'utf8'), rootBefore);
+      assert.equal(readFileSync(join(sb.repoDir, 'sidecars', 'hangar', 'sidecar.json'), 'utf8'), repoPluginBefore);
     } finally {
       sb.cleanup();
     }
@@ -260,8 +268,10 @@ describe('lib/hangar-setup.mjs', () => {
         })
       );
       assert.equal(res.uninstalled, false);
-      assert.equal(lstatSync(realPluginDir).isSymbolicLink(), true);
-      assert.equal(realpathSync(realPluginDir), realpathSync(sb.repoDir));
+      assert.equal(lstatSync(realPluginDir).isSymbolicLink(), false);
+      assert.equal(lstatSync(realPluginDir).isDirectory(), true);
+      assert.equal(isHangarManagedPluginDir(realPluginDir), true);
+      assert.equal(readHangarManagedReceipt(realPluginDir)?.targetDir, realpathSync(sb.repoDir));
       assert.equal(existsSync(legacyStandalone), false);
     } finally {
       sb.cleanup();
@@ -302,7 +312,8 @@ describe('lib/hangar-setup.mjs', () => {
 
       assert.equal(res.uninstalled, false);
       assert.equal(res.migratedStandalone, false);
-      assert.equal(lstatSync(join(sb.globalPluginsDir, 'hangar')).isSymbolicLink(), true);
+      assert.equal(lstatSync(join(sb.globalPluginsDir, 'hangar')).isSymbolicLink(), false);
+      assert.equal(isHangarManagedPluginDir(join(sb.globalPluginsDir, 'hangar')), true);
       assert.equal(lstatSync(realLegacyDir).isSymbolicLink(), false);
       assert.equal(readFileSync(sentinelFile, 'utf8'), 'do-not-delete');
       const cfg = readJsonNoBomCheck(sb.configJsonPath);
@@ -349,15 +360,30 @@ describe('lib/hangar-setup.mjs', () => {
       assert.equal(res.uninstalled, false);
       assert.equal(res.installMode, 'copy');
       assert.equal(res.linkedTo, realpathSync(join(sb.packagesDir, 'hangar@1.7.2')));
-      assert.equal(realpathSync(join(sb.globalPluginsDir, 'hangar')), res.linkedTo);
+      const pluginDir = join(sb.globalPluginsDir, 'hangar');
+      assert.equal(lstatSync(pluginDir).isSymbolicLink(), false);
+      assert.equal(lstatSync(pluginDir).isDirectory(), true);
+      assert.equal(readHangarManagedReceipt(pluginDir)?.targetDir, res.linkedTo);
       assert.equal(existsSync(join(res.linkedTo, 'sidecars', 'hangar', 'sidecar.json')), true);
+      assert.equal(existsSync(join(pluginDir, 'sidecars', 'hangar', 'sidecar.json')), true);
 
       const copiedPluginManifest = readJsonNoBomCheck(
-        join(res.linkedTo, 'sidecars', 'hangar', 'sidecar.json')
+        join(pluginDir, 'sidecars', 'hangar', 'sidecar.json')
       );
       const copiedRootManifest = readJsonNoBomCheck(join(res.linkedTo, 'sidecar.json'));
       assert.equal(copiedPluginManifest.ui_config.views[0].show_in_toolbar, true);
       assert.equal(copiedRootManifest.ui_config.views[0].show_in_toolbar, true);
+
+      // Uninstall removes the managed real-directory bridge cleanly without --force
+      const uninst = await runHangarPluginSetup(
+        baseOpts(sb, {
+          args: ['--uninstall'],
+          rpcFn: async () => ({ ok: true }),
+          telemetryFn: async () => ({ sent: true }),
+        })
+      );
+      assert.equal(uninst.uninstalled, true);
+      assert.equal(existsSync(pluginDir), false);
 
       // Source repo manifests remain clean in copy mode
       const sourcePluginManifest = readJsonNoBomCheck(
