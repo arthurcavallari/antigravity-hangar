@@ -12,6 +12,7 @@ import {
   inspectSidecarDirectory,
   installRemoteSidecar,
   linkLocalSidecar,
+  resolveNpmInvocation,
   selfUpdateHangar,
   uninstallSidecar,
   verifyTarballSha256,
@@ -2431,6 +2432,100 @@ describe('Hangar package installer, local linker, and capability inspector', () 
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    }
+  });
+
+  it('resolveNpmInvocation avoids win32 npm.cmd EINVAL under Electron runtime and preserves POSIX behavior', () => {
+    const npmArgs = ['install', '--omit=dev', '--ignore-scripts'];
+
+    // 1. Windows under Antigravity.exe with nvm/standard Node+npm on PATH resolves node.exe + npm-cli.js directly
+    const pathNodeHit = resolveNpmInvocation(npmArgs, {
+      platform: 'win32',
+      execPath: 'C:\\Users\\alice\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe',
+      env: { PATH: '"C:\\Program Files\\nodejs";C:\\Windows\\System32' },
+      existsFn: (p) =>
+        p === 'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js' ||
+        p === 'C:\\Program Files\\nodejs\\node.exe',
+    });
+    assert.equal(pathNodeHit.cmd, 'C:\\Program Files\\nodejs\\node.exe');
+    assert.deepEqual(pathNodeHit.args, [
+      'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js',
+      ...npmArgs,
+    ]);
+    assert.equal(pathNodeHit.opts.windowsHide, true);
+    assert.equal(pathNodeHit.opts.shell, undefined);
+
+    // 2. Windows with global npm-cli.js in %APPDATA%\npm pairs with node.exe found elsewhere on PATH
+    const globalNpmHit = resolveNpmInvocation(npmArgs, {
+      platform: 'win32',
+      execPath: 'C:\\Users\\alice\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe',
+      env: { Path: 'C:\\Users\\alice\\AppData\\Roaming\\npm;C:\\nvm4w\\nodejs' },
+      existsFn: (p) =>
+        p === 'C:\\Users\\alice\\AppData\\Roaming\\npm\\node_modules\\npm\\bin\\npm-cli.js' ||
+        p === 'C:\\nvm4w\\nodejs\\node.exe',
+    });
+    assert.equal(globalNpmHit.cmd, 'C:\\nvm4w\\nodejs\\node.exe');
+    assert.equal(
+      globalNpmHit.args[0],
+      'C:\\Users\\alice\\AppData\\Roaming\\npm\\node_modules\\npm\\bin\\npm-cli.js'
+    );
+
+    // 3. Windows shim-only PATH (no npm-cli.js) wraps npm.cmd via ComSpec without shell:true (no EINVAL, no DEP0190)
+    const comspecFallback = resolveNpmInvocation(npmArgs, {
+      platform: 'win32',
+      execPath: 'C:\\Users\\alice\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe',
+      env: { PATH: 'C:\\Users\\alice\\AppData\\Local\\Volta\\bin', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      existsFn: () => false,
+    });
+    assert.equal(comspecFallback.cmd, 'C:\\Windows\\System32\\cmd.exe');
+    assert.deepEqual(comspecFallback.args, ['/d', '/s', '/c', 'npm.cmd', ...npmArgs]);
+    assert.equal(comspecFallback.opts.windowsHide, true);
+    assert.equal(comspecFallback.opts.shell, undefined);
+
+    // 4. Windows under standard node.exe prefers sibling npm-cli.js
+    const siblingWin = resolveNpmInvocation(npmArgs, {
+      platform: 'win32',
+      execPath: 'C:\\nvm4w\\nodejs\\node.exe',
+      env: { PATH: '' },
+      existsFn: (p) => p === 'C:\\nvm4w\\nodejs\\node_modules\\npm\\bin\\npm-cli.js',
+    });
+    assert.equal(siblingWin.cmd, 'C:\\nvm4w\\nodejs\\node.exe');
+    assert.deepEqual(siblingWin.args, ['C:\\nvm4w\\nodejs\\node_modules\\npm\\bin\\npm-cli.js', ...npmArgs]);
+
+    // 5. POSIX with sibling npm and fallback npm
+    const siblingPosix = resolveNpmInvocation(npmArgs, {
+      platform: 'darwin',
+      execPath: '/opt/homebrew/bin/node',
+      env: { PATH: '/usr/bin' },
+      existsFn: (p) => p === '/opt/homebrew/bin/npm',
+    });
+    assert.equal(siblingPosix.cmd, '/opt/homebrew/bin/npm');
+    assert.deepEqual(siblingPosix.args, npmArgs);
+    assert.equal(siblingPosix.opts.env.PATH, '/opt/homebrew/bin:/usr/bin');
+
+    const fallbackPosix = resolveNpmInvocation(npmArgs, {
+      platform: 'linux',
+      execPath: '/usr/lib/antigravity/antigravity',
+      env: { PATH: '/usr/bin' },
+      existsFn: () => false,
+    });
+    assert.equal(fallbackPosix.cmd, 'npm');
+    assert.deepEqual(fallbackPosix.args, npmArgs);
+
+    // 6. Live smoke check on Windows: ComSpec fallback executes real npm without EINVAL
+    if (process.platform === 'win32') {
+      const liveFallback = resolveNpmInvocation(['--version'], {
+        platform: 'win32',
+        execPath: 'C:\\nonexistent\\Antigravity.exe',
+        env: { PATH: '', ComSpec: process.env.ComSpec },
+        existsFn: () => false,
+      });
+      const out = execFileSync(liveFallback.cmd, liveFallback.args, {
+        stdio: 'pipe',
+        encoding: 'utf8',
+        ...liveFallback.opts,
+      });
+      assert.match(out.trim(), /^\d+\.\d+\.\d+/);
     }
   });
 });
