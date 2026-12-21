@@ -188,6 +188,7 @@
     buildSideChatLayoutPatch = () => ({}),
     saveLayoutUpdate = async () => {},
     rememberWindowActiveTab = () => {},
+    normalizeLayoutContextMonitorIds = (l) => l,
     applyWorkspaceLayout = (l) => ({ ...l }),
     withWindowActiveTab = (l) => l,
     handleDropTab,
@@ -199,16 +200,25 @@
     reopenClosed,
   } = layoutCtrl;
 
-  function ensureRouteTabOpen(tabId, layoutObj = state.layout) {
+  const normRouteTabId = (rawId) => (
+    ns.normalizeContextMonitorTabId ? ns.normalizeContextMonitorTabId(rawId, state.sidecars) : rawId
+  );
+
+  function ensureRouteTabOpen(rawTabId, layoutObj = state.layout) {
+    const tabId = normRouteTabId(rawTabId);
     if (!tabId || !layoutObj) return;
-    if (Array.isArray(layoutObj.closedTabIds) && layoutObj.closedTabIds.includes(tabId)) {
-      layoutObj.closedTabIds = layoutObj.closedTabIds.filter((id) => id !== tabId);
+    if (Array.isArray(layoutObj.closedTabIds)) {
+      layoutObj.closedTabIds = layoutObj.closedTabIds.filter((id) => normRouteTabId(id) !== tabId);
     }
     const routeSc = (state.sidecars || []).find((s) => s.sidecarId === tabId);
     if (routeSc && !routeSc.matchesWorkspace) {
       layoutObj.openTabIds = [...new Set([...(layoutObj.openTabIds || []), tabId])];
     }
-    if (layoutObj.splitViewEnabled && Array.isArray(layoutObj.topSplitTabIds) && !layoutObj.topSplitTabIds.includes(tabId)) {
+    if (
+      layoutObj.splitViewEnabled &&
+      Array.isArray(layoutObj.topSplitTabIds) &&
+      !layoutObj.topSplitTabIds.some((id) => normRouteTabId(id) === tabId)
+    ) {
       layoutObj.topSplitTabIds = [...layoutObj.topSplitTabIds, tabId];
     }
     if (tabId === ns.TERMINAL_TAB_ID) {
@@ -231,13 +241,14 @@
 
   function applyDecodedRoute(route) {
     if (!route?.activeTabId) return false;
-    if (route.activeTabId === ns.EXTENSIONS_TAB_ID) {
+    const tabId = normRouteTabId(route.activeTabId);
+    if (tabId === ns.EXTENSIONS_TAB_ID) {
       ns.setExtensionsSubTab?.(route.extSubTab || 'installed');
     }
-    urlForcedTabId = route.activeTabId;
-    ensureRouteTabOpen(route.activeTabId, state.layout);
-    state.layout.pinnedTopSidecarId = route.activeTabId;
-    rememberWindowActiveTab(route.activeTabId);
+    urlForcedTabId = tabId;
+    ensureRouteTabOpen(tabId, state.layout);
+    state.layout.pinnedTopSidecarId = tabId;
+    rememberWindowActiveTab(tabId);
     return true;
   }
 
@@ -547,10 +558,15 @@
         suggestions: data.suggestions || [],
       });
       const wsPath = state.activeWorkspace?.workspacePath || '';
-      const targetLayout = (data.layout && (seq === layoutSeq || wsChanged || wsFirstResolved))
+      const useIncomingLayout = Boolean(data.layout && (seq === layoutSeq || wsChanged || wsFirstResolved));
+      const targetLayout = useIncomingLayout
         ? applyWorkspaceLayout(data.layout, nextWsKey)
-        : state.layout;
-      const activeOverrideTabId = urlForcedTabId || (wsFirstResolved ? userTabDuringBoot : '');
+        : normalizeLayoutContextMonitorIds(state.layout);
+      if (!useIncomingLayout) state.layout = targetLayout;
+      const activeOverrideTabId = normRouteTabId(urlForcedTabId || (wsFirstResolved ? userTabDuringBoot : ''));
+      if (activeOverrideTabId && urlForcedTabId && activeOverrideTabId !== urlForcedTabId) {
+        urlForcedTabId = activeOverrideTabId;
+      }
       if (activeOverrideTabId) {
         targetLayout.pinnedTopSidecarId = activeOverrideTabId;
         ensureRouteTabOpen(activeOverrideTabId, targetLayout);

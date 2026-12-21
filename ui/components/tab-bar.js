@@ -95,17 +95,34 @@
     btnEl.setAttribute?.('aria-label', label);
   };
 
+  ns.resolveActiveContextMonitorId = function resolveActiveContextMonitorId(sidecars = []) {
+    const list = Array.isArray(sidecars) ? sidecars : [];
+    const hasStandalone = list.some((sc) => sc?.sidecarId === 'context-monitor');
+    const hasPlugin = list.some((sc) => sc?.sidecarId === 'context-monitor/context-monitor');
+    return !hasStandalone && hasPlugin ? 'context-monitor/context-monitor' : 'context-monitor';
+  };
+
+  ns.normalizeContextMonitorTabId = function normalizeContextMonitorTabId(rawId = '', sidecars = []) {
+    const id = String(rawId || '');
+    if (id !== 'context-monitor') return id;
+    const activeCmId = ns.resolveActiveContextMonitorId(sidecars);
+    return activeCmId !== 'context-monitor' ? activeCmId : id;
+  };
+
   ns.partitionSplitTabs = function partitionSplitTabs(sidecars = [], layout = {}, terminals = null) {
+    const mapTabId = (rawId) => ns.normalizeContextMonitorTabId(normScTabId(rawId), sidecars);
+    const mapTabList = (arr) => [...new Set((Array.isArray(arr) ? arr : []).map(mapTabId).filter(Boolean))];
     const popped = ns.getPoppedTerminalIds?.() || new Set();
     const customTitles = ns.readCustomTermTitles?.() || {};
     const grpMap = ns.readGroupMap?.() || {};
-    const pinnedSet = new Set(normScTabList(layout?.pinnedTabIds));
-    const openIdSet = new Set(Array.isArray(layout?.openTabIds) ? layout.openTabIds.filter(Boolean) : []);
+    const pinnedSet = new Set(mapTabList(layout?.pinnedTabIds));
+    const openIdSet = new Set(mapTabList(layout?.openTabIds));
     const closedSet = new Set(
       Array.isArray(layout?.closedTabIds)
         ? layout.closedTabIds
             .filter((id) => !String(id || '').startsWith('sidechat__'))
-            .filter((id) => !pinnedSet.has(id))
+            .map(mapTabId)
+            .filter((id) => id && !pinnedSet.has(id))
         : [],
     );
     const visibleTerms = Array.isArray(terminals)
@@ -166,18 +183,18 @@
       isPinned: pinnedSet.has(sc.sidecarId),
       canClose: Boolean(!sc.isVirtual || sc.terminalId || sc.isTerminal || sc.isSideChat),
     }));
-    const orderIndex = new Map(normScTabList(layout?.tabOrder).map((id, idx) => [id, idx]));
+    const orderIndex = new Map(mapTabList(layout?.tabOrder).map((id, idx) => [id, idx]));
     if (orderIndex.size > 0) {
       allTabs.sort((a, b) => (orderIndex.get(a.sidecarId) ?? 9999) - (orderIndex.get(b.sidecarId) ?? 9999));
     }
     const openTabs = allTabs.filter((sc) => !closedSet.has(sc.sidecarId));
     const closedTabs = allTabs.filter((sc) => closedSet.has(sc.sidecarId));
     const workspaceTabs = [...openTabs.filter((sc) => sc.isPinned), ...openTabs.filter((sc) => !sc.isPinned)];
-    const effectivePinnedTop = normScTabId(layout?.pinnedTopSidecarId);
+    const effectivePinnedTop = mapTabId(layout?.pinnedTopSidecarId);
     const defaultTopIds = effectivePinnedTop
       ? [effectivePinnedTop]
       : (workspaceTabs[0] ? [workspaceTabs[0].sidecarId] : []);
-    const topSet = new Set(Array.isArray(layout?.topSplitTabIds) ? normScTabList(layout.topSplitTabIds) : defaultTopIds);
+    const topSet = new Set(Array.isArray(layout?.topSplitTabIds) ? mapTabList(layout.topSplitTabIds) : defaultTopIds);
     const topTabs = workspaceTabs.filter((sc) => topSet.has(sc.sidecarId));
     const bottomTabs = workspaceTabs.filter((sc) => !topSet.has(sc.sidecarId));
     const specialBtnId = (isExtBtn && effectivePinnedTop === ns.EXTENSIONS_TAB_ID) ||
@@ -282,7 +299,7 @@
           const allSidecars = stripOpts.allSidecars || [];
           const sidecarItems = allSidecars.map((s) => {
             const isOpenHere = ns.isSidecarOpenInLayout
-              ? ns.isSidecarOpenInLayout(s, stripOpts.layout)
+              ? ns.isSidecarOpenInLayout(s, stripOpts.layout, allSidecars)
               : Boolean(s.matchesWorkspace);
             return {
               id: `open-sidecar:${s.sidecarId}`,

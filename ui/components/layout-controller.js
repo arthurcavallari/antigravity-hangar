@@ -106,10 +106,11 @@
       const prevMap = state.layout.workspaceLayouts && typeof state.layout.workspaceLayouts === 'object'
         ? state.layout.workspaceLayouts
         : {};
+      const prevScoped = prevMap[scopeKey] ? normalizeLayoutContextMonitorIds(prevMap[scopeKey]) : {};
       const snap = Object.fromEntries(
         WS_LAYOUT_KEYS.map((k) => [
           k,
-          patch[k] !== undefined ? patch[k] : (prevMap[scopeKey]?.[k] ?? state.layout[k] ?? WS_LAYOUT_DEFAULTS[k]),
+          patch[k] !== undefined ? patch[k] : (prevScoped[k] ?? state.layout[k] ?? WS_LAYOUT_DEFAULTS[k]),
         ]),
       );
       const wsPath = state.activeWorkspace?.workspacePath || prevMap[scopeKey]?.workspacePath || '';
@@ -117,7 +118,7 @@
         ...prevMap,
         [scopeKey]: {
           ...WS_LAYOUT_DEFAULTS,
-          ...(prevMap[scopeKey] || {}),
+          ...prevScoped,
           ...snap,
           ...(wsPath ? { workspacePath: wsPath } : {}),
         },
@@ -125,8 +126,35 @@
       return ns.apiCall?.('/api/layout/update', { ...patch, workspaceLayouts: state.layout.workspaceLayouts });
     }
 
-    const isTabValidForWindow = (rawId) => {
-      const id = normLegacyScTabId(rawId);
+    const normCmTabId = (rawId = '') => {
+      const n = normLegacyScTabId(rawId);
+      return ns.normalizeContextMonitorTabId
+        ? ns.normalizeContextMonitorTabId(n, state.sidecars)
+        : n;
+    };
+    const normCmTabList = (arr) => (
+      Array.isArray(arr) ? [...new Set(arr.map(normCmTabId).filter(Boolean))] : []
+    );
+    const normalizeLayoutContextMonitorIds = (layout = {}) => {
+      const activeCmId = ns.resolveActiveContextMonitorId
+        ? ns.resolveActiveContextMonitorId(state.sidecars)
+        : 'context-monitor';
+      if (activeCmId === 'context-monitor') return layout;
+      const out = { ...layout };
+      if (typeof out.pinnedTopSidecarId === 'string') out.pinnedTopSidecarId = normCmTabId(out.pinnedTopSidecarId);
+      if (Array.isArray(out.tabOrder)) out.tabOrder = normCmTabList(out.tabOrder);
+      if (Array.isArray(out.topSplitTabIds)) out.topSplitTabIds = normCmTabList(out.topSplitTabIds);
+      if (Array.isArray(out.pinnedTabIds)) out.pinnedTabIds = normCmTabList(out.pinnedTabIds);
+      if (Array.isArray(out.openTabIds)) out.openTabIds = normCmTabList(out.openTabIds);
+      if (Array.isArray(out.closedTabIds)) {
+        const pinnedSet = new Set(Array.isArray(out.pinnedTabIds) ? out.pinnedTabIds : []);
+        out.closedTabIds = normCmTabList(out.closedTabIds).filter((id) => !pinnedSet.has(id));
+      }
+      return out;
+    };
+
+    const isTabValidForWindow = (rawId, layoutObj = state.layout) => {
+      const id = normCmTabId(rawId);
       const termPrefix = ns.TERMINAL_TAB_PREFIX || 'terminal__';
       if (!id || (id === ns.SIDECHAT_TAB_ID && !ns.getSideChatState?.()?.isOpen)) return false;
       if (String(id).startsWith(termPrefix)) {
@@ -140,13 +168,15 @@
       if (id === ns.EXTENSIONS_TAB_ID) return true;
       const sc = (state.sidecars || []).find((s) => s.sidecarId === id);
       if (sc) {
-        return ns.isSidecarOpenInLayout ? ns.isSidecarOpenInLayout(sc, state.layout) : Boolean(sc.matchesWorkspace);
+        return ns.isSidecarOpenInLayout
+          ? ns.isSidecarOpenInLayout(sc, layoutObj, state.sidecars)
+          : Boolean(sc.matchesWorkspace);
       }
       return true;
     };
 
     const rememberWindowActiveTab = (rawId, wsKey = getWsStateKey()) => {
-      const id = normLegacyScTabId(rawId);
+      const id = normCmTabId(rawId);
       if (!id) return;
       try {
         sessionStorage[isTabValidForWindow(id) ? 'setItem' : 'removeItem'](getActiveTabStorageKey(wsKey), id);
@@ -158,7 +188,7 @@
     const applyWorkspaceLayout = (raw = {}, wsKey = getWsStateKey()) => {
       const scopeKey = getScopeStateKey(wsKey);
       const hasScopedMaps = Boolean(raw?.workspaceLayouts || raw?.sideChatStateByWorkspace);
-      if (!scopeKey && !hasScopedMaps) return sanitizeLegacySideChatLayout(raw);
+      if (!scopeKey && !hasScopedMaps) return normalizeLayoutContextMonitorIds(sanitizeLegacySideChatLayout(raw));
       const wsLayout = (scopeKey && raw?.workspaceLayouts?.[scopeKey]) || {};
       const merged = sanitizeLegacySideChatLayout({ ...raw, ...WS_LAYOUT_DEFAULTS, ...wsLayout });
       const wsSc = scopeKey ? raw?.sideChatStateByWorkspace?.[scopeKey] : null;
@@ -169,16 +199,23 @@
       ) {
         merged.closedTabIds = merged.closedTabIds.filter((id) => id !== ns.SIDECHAT_TAB_ID);
       }
-      return merged;
+      const normalized = normalizeLayoutContextMonitorIds(merged);
+      if (scopeKey && normalized.workspaceLayouts?.[scopeKey]) {
+        normalized.workspaceLayouts = {
+          ...normalized.workspaceLayouts,
+          [scopeKey]: normalizeLayoutContextMonitorIds(normalized.workspaceLayouts[scopeKey]),
+        };
+      }
+      return normalized;
     };
 
     const withWindowActiveTab = (layout, wsKey = getWsStateKey()) => {
       let w = '';
       try {
-        w = normLegacyScTabId(sessionStorage.getItem(getActiveTabStorageKey(wsKey)) || '');
+        w = normCmTabId(sessionStorage.getItem(getActiveTabStorageKey(wsKey)) || '');
         if (!w && wsKey) {
-          const fallbackW = normLegacyScTabId(sessionStorage.getItem(getActiveTabStorageKey('')) || '');
-          if (fallbackW && isTabValidForWindow(fallbackW)) {
+          const fallbackW = normCmTabId(sessionStorage.getItem(getActiveTabStorageKey('')) || '');
+          if (fallbackW && isTabValidForWindow(fallbackW, layout)) {
             w = fallbackW;
             sessionStorage.setItem(getActiveTabStorageKey(wsKey), fallbackW);
           }
@@ -186,10 +223,13 @@
       } catch {
         /* ignore */
       }
-      if (isTabValidForWindow(w)) return { ...layout, pinnedTopSidecarId: w };
-      const curPinned = normLegacyScTabId(layout?.pinnedTopSidecarId || '');
-      if (curPinned && !isTabValidForWindow(curPinned)) {
-        return { ...layout, pinnedTopSidecarId: 'context-monitor' };
+      if (isTabValidForWindow(w, layout)) return { ...layout, pinnedTopSidecarId: w };
+      const curPinned = normCmTabId(layout?.pinnedTopSidecarId || '');
+      if (curPinned && !isTabValidForWindow(curPinned, layout)) {
+        const fallbackCm = ns.resolveActiveContextMonitorId
+          ? ns.resolveActiveContextMonitorId(state.sidecars)
+          : 'context-monitor';
+        return { ...layout, pinnedTopSidecarId: fallbackCm };
       }
       return curPinned !== layout?.pinnedTopSidecarId ? { ...layout, pinnedTopSidecarId: curPinned } : layout;
     };
@@ -404,13 +444,14 @@
 
     async function handleTabContextAction({ action, sidecarId, targetIds = [], keepSidecarId = '', pane = 'single' }) {
       bumpLayoutSeq();
-      const pinned = new Set(state.layout.pinnedTabIds || []);
-      const closed = new Set(state.layout.closedTabIds || []);
+      const pinned = new Set(normCmTabList(state.layout.pinnedTabIds || []));
+      const closed = new Set(normCmTabList(state.layout.closedTabIds || []).filter((id) => !pinned.has(id)));
       if (action === 'toggle-pin' || action === 'reopen') {
         if (!sidecarId) return;
         if (action === 'toggle-pin') {
           if (pinned.has(sidecarId)) {
             pinned.delete(sidecarId);
+            closed.delete(sidecarId);
           } else {
             closed.delete(sidecarId);
             pinned.add(sidecarId);
@@ -633,6 +674,7 @@
       saveLayoutUpdate,
       saveFullLayout,
       rememberWindowActiveTab,
+      normalizeLayoutContextMonitorIds,
       applyWorkspaceLayout,
       withWindowActiveTab,
       insertTabIntoOrder,
