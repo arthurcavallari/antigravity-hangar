@@ -996,11 +996,11 @@ describe('Hangar plugin installer', () => {
     }
   });
 
-  it('SH-17: pins agy-plugin-porter ^0.6.0 and preserves 2.31.0 SKILL.md frontmatter + nested metadata', async () => {
+  it('SH-17: pins agy-plugin-porter ^0.7.0 and preserves 2.31.0 SKILL.md frontmatter + nested metadata', async () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    assert.equal(pkg.dependencies['agy-plugin-porter'], '^0.6.0');
+    assert.equal(pkg.dependencies['agy-plugin-porter'], '^0.7.0');
     const porterPkg = JSON.parse(readFileSync(new URL('../node_modules/agy-plugin-porter/package.json', import.meta.url), 'utf8'));
-    assert.match(porterPkg.version, /^0\.6\./);
+    assert.match(porterPkg.version, /^0\.7\./);
     assert.equal(existsSync(new URL('../node_modules/agy-plugin-porter/lib/mod-compiler.mjs', import.meta.url)), true);
 
     const box = sandbox();
@@ -1401,7 +1401,16 @@ describe('Hangar plugin installer', () => {
               has_web_ui: true,
               watch_files: ['server.mjs'],
               ui_config: {
-                views: [{ entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE', path: '/', title: 'Pane', show_in_toolbar: true, hide_floating_composer: true }],
+                views: [
+                  {
+                    entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE',
+                    path: '/',
+                    title: 'Pane',
+                    show_in_toolbar: true,
+                    hide_floating_composer: true,
+                    tab_key_params: ['doc_id'],
+                  },
+                ],
               },
             }),
           });
@@ -1439,6 +1448,61 @@ describe('Hangar plugin installer', () => {
       });
       assert.equal(unres.ok, true);
       assert.equal(seenCmds.some((c) => c.cmd === resolvedPath && c.args[1] === 'uninstall'), true);
+    } finally {
+      box.cleanup();
+    }
+  });
+
+  it('2.42.0 preserves context providers tierReasons alongside sidecars/hooks and syncs TIER_3_RPC_238_RE with Remote Control & TaskService RPCs', async () => {
+    const { TIER_3_RPC_238_RE } = await import('../lib/package-installer.mjs');
+    for (const rpc of [
+      'MintRemoteControlPairingSecret',
+      'ConnectLocalMachine',
+      'StartPluginAuthSignIn',
+      'google.cloud.aiplatform.v1beta1.TaskService/AcquireEnvironmentControl',
+      'LanguageServerService.WriteFile',
+    ]) {
+      assert.equal(TIER_3_RPC_238_RE.test(rpc), true, `expected ${rpc} to match TIER_3_RPC_238_RE`);
+    }
+
+    const box = sandbox();
+    try {
+      const customExec = (cmd, args) => {
+        if (cmd === 'git' && (args[0] === 'clone' || args[0] === 'init')) {
+          const dst = args[0] === 'clone' ? args[args.length - 1] : args[2];
+          writeTree(dst, {
+            'plugin.json': JSON.stringify({
+              name: 'cp-and-hooks',
+              version: '1.0.0',
+              extensions: {
+                'com.google.antigravity': {
+                  contextProviders: {
+                    drive: { command: ['${PLUGIN_ROOT}/bin/drive', 'serve'] },
+                  },
+                },
+              },
+            }),
+            'hooks.json': JSON.stringify({
+              hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'node h.mjs' }] }] },
+            }),
+            'h.mjs': 'console.log("{}");\n',
+          });
+        }
+      };
+
+      const preview = await previewPluginPort({
+        pluginId: 'cp-and-hooks',
+        gitRepo: 'https://github.com/acme/cp-and-hooks',
+        ref: SHA,
+        packagesDir: box.packagesDir,
+        execFn: customExec,
+      });
+      assert.equal(preview.report.tier, 'TIER_2_LOCAL_TOOLING');
+      assert.equal(
+        preview.report.tierReasons.includes('context providers: drive'),
+        true,
+        `expected context providers reason in consent report: ${JSON.stringify(preview.report.tierReasons)}`,
+      );
     } finally {
       box.cleanup();
     }

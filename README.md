@@ -3,7 +3,7 @@
 <p>
   <a href="https://www.npmjs.com/package/antigravity-hangar"><img src="https://img.shields.io/npm/v/antigravity-hangar?logo=npm&color=cb3837" alt="npm version" height="20"></a>
   <a href="https://github.com/arthurcavallari/antigravity-hangar/actions/workflows/test.yml"><img src="https://github.com/arthurcavallari/antigravity-hangar/actions/workflows/test.yml/badge.svg" alt="Tests" height="20"></a>
-  <img src="https://img.shields.io/badge/Antigravity-2.0%E2%80%932.38.0-4285F4?logo=google&logoColor=white" alt="Antigravity 2.0–2.38.0" height="20">
+  <img src="https://img.shields.io/badge/Antigravity-2.0%E2%80%932.42.0-4285F4?logo=google&logoColor=white" alt="Antigravity 2.0–2.42.0" height="20">
   <img src="https://img.shields.io/node/v/antigravity-hangar?logo=nodedotjs&logoColor=white&color=339933" alt="Node.js version" height="20">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" height="20"></a>
   <a href="https://github.com/sponsors/arthurcavallari"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub" height="20"></a>
@@ -25,7 +25,7 @@ Mounts natively in Antigravity's Auxiliary (right-hand) Pane (`SIDECAR_UI_ENTRYP
 
 ## 2. Requirements
 
-- **Google Antigravity** `2.0` – `2.33.0` (Desktop / IDE with `SidecarManager` support)
+- **Google Antigravity** `2.0` – `2.42.0` (Desktop / IDE with `SidecarManager` support)
 - **Node.js** `>= 20.0.0` (zero third-party npm dependencies; powered by [`antigravity-sidecar-kit`](https://github.com/arthurcavallari/antigravity-sidecar-kit) and Antigravity's built-in `sidecar_sdk`)
 
 ---
@@ -45,11 +45,11 @@ npm run setup
 Then select **Hangar** from the Antigravity Auxiliary Pane dropdown.
 
 What `setup` does:
-1. Validates all required sidecar manifest, backend, and UI assets.
-2. Migrates any legacy `sidecar-hub` configuration or junctions automatically.
+1. Validates all required plugin and sidecar manifest (`plugin.json`, `sidecars/hangar/sidecar.json`), backend, and UI assets.
+2. Migrates any legacy standalone `sidecars/hangar` or `sidecar-hub` configuration and junctions automatically.
 3. Initializes `~/.gemini/config/hangar.json` with default split-pane and workspace rules if not present.
-4. Links `~/.gemini/config/sidecars/hangar` to your package checkout (using an NTFS directory junction on Windows or directory symlink on macOS/Linux, copying out of ephemeral `_npx` caches into `~/.gemini/hangar/packages/` automatically).
-5. Enables `sidecars["hangar"]` in `~/.gemini/config/config.json` (writing UTF-8 without BOM).
+4. Links `~/.gemini/config/plugins/hangar` to your package checkout (using an NTFS directory junction on Windows or directory symlink on macOS/Linux, copying out of ephemeral `_npx` caches into `~/.gemini/hangar/packages/` automatically).
+5. Enables `hangar` in `~/.gemini/config/config.json` (writing UTF-8 without BOM) and syncs optional toolbar pinning (`show_in_toolbar`).
 6. Hot-reloads the sidecar via the Language Server `ManageSidecar` RPC when invoked inside an active Antigravity session.
 
 ### Uninstallation
@@ -58,7 +58,7 @@ What `setup` does:
 npm run uninstall
 ```
 
-Removes the `~/.gemini/config/sidecars/hangar` link, sets `sidecars["hangar"].enabled = false` in `~/.gemini/config/config.json`, and disables the sidecar via RPC.
+Removes the `~/.gemini/config/plugins/hangar` (and any legacy `sidecars/hangar`) link, disables Hangar in `~/.gemini/config/config.json`, and stops the sidecar via RPC.
 
 ---
 
@@ -70,9 +70,13 @@ Removes the `~/.gemini/config/sidecars/hangar` link, sets `sidecars["hangar"].en
    - **Split-Pane View**: Pin global telemetry (such as [`antigravity-context-monitor`](https://github.com/arthurcavallari/antigravity-context-monitor)) in the top pane while switching between project-specific sidecars in the bottom pane, separated by a draggable resize sash.
    - **Automatic Workspace Resolution**: Detects the active workspace (`window.sidecar.onWorkspaceChange` + `GetAllCascadeTrajectories` `lastUserViewTime` resolution) and displays only the tabs mapped to that project (or pinned globally with `*`).
    - **Idle Process Hibernation**: Automatically hibernates (`SIDECAR_ACTION_DISABLE`) background Node.js processes after a configurable idle TTL (`hibernateAfterIdleMinutes`) when a project is inactive.
-2. **Built-In Extension Manager & 1-Click Store (`🧩 Extensions` Tab)**:
+   - **Host Bridge Relay (`2.42.0+`)**: Relays `open-host-route`, `open-external`, `connect-plugin`, `set-tab-title`, composer comment CRUD, and keyboard shortcuts between focused child sidecars and the Antigravity host with strict active-iframe focus checks and per-child correlation limits.
+2. **Built-In Jetbox Terminals & Side Questions**:
+   - **Terminal Multiplexer**: Spawns and manages workspace-scoped Antigravity terminals inside split panes with drag-reorder, groups, and **Quote & Ask** into Side Questions.
+   - **Side Questions (`/btw`)**: Runs lightweight workspace sidechats alongside your main conversation, syncs native `/btw` threads, and promotes useful threads into full conversations.
+3. **Built-In Extension Manager & 1-Click Store (`🧩 Extensions` Tab)**:
    - **Installed**: Enable/disable processes, configure workspace path/glob rules, restart, update, or uninstall sidecars. A **Plugins** section lists Antigravity plugins (skills, agents, rules, hooks, MCP servers) and updates or uninstalls the ones Hangar installed.
-   - **Discover**: Browse the online registry with capability tier badges (`Tier 1 Telemetry`, `Tier 2 Local CLI`, `Tier 3 Agent Control`), workspace file trigger suggestions, and 1-click installation. Plugins ported from Claude Code, Gemini CLI, Cursor, Roo/Kilo or Codex are ported on your machine by [`agy-plugin-porter`](https://github.com/arthurcavallari/agy-plugin-porter), and the port report (what will and won't port, plus audit findings) is shown before you confirm. Restart Antigravity to load a new plugin.
+   - **Discover**: Browse the online registry with capability tier badges (`Tier 1 Telemetry`, `Tier 2 Local CLI`, `Tier 3 Agent Control`), workspace file trigger suggestions, and 1-click installation. Plugins ported from Claude Code, Gemini CLI, Cursor, Roo/Kilo or Codex are ported on your machine by [`agy-plugin-porter`](https://github.com/arthurcavallari/agy-plugin-porter), and the port report (what will and won't port, plus audit findings) is shown before you confirm. Antigravity's file watcher picks up newly installed plugins automatically.
    - **Sideload**: Link any local development directory (`source: "local"`) via NTFS junction / symlink or install directly from a GitHub repository URL (`owner/repo` or `https://github.com/...`).
 
 ---
@@ -150,37 +154,48 @@ npm test
 ```text
 antigravity-hangar/
 ├── package.json
+├── plugin.json                     # Native Antigravity plugin manifest
+├── sidecar.json                    # Root sidecar manifest (kept in sync with sidecars/hangar/)
+├── sidecars/hangar/sidecar.json    # Plugin-bundled Hangar sidecar manifest
+├── assets/logo.svg                 # Plugin & toolbar logo asset
+├── launch.mjs                      # Self-healing sidecar launcher
 ├── server.mjs                      # Thin SidecarApp routing entrypoint
-├── setup.mjs                       # Cross-machine junction linker & LS RPC installer
-├── sidecar.json                    # Antigravity sidecar manifest
+├── setup.mjs                       # Cross-machine plugin/junction linker & LS RPC installer
 ├── registry.json                   # Public marketplace package catalog
 ├── lib/
 │   ├── constants.mjs               # Paths, REPO_ROOT (realpathSync), default config
 │   ├── config-store.mjs            # BOM-safe hangar.json store, rules & child URLs
+│   ├── hangar-setup.mjs            # Plugin install/migration, legacy cleanup & uninstall
 │   ├── hibernation-manager.mjs     # Debounced idle-TTL process hibernation manager
+│   ├── jetbox-*.mjs                # Jetbox terminal/sidechat proxy, RPC policy, audio & VCS helpers
 │   ├── ls-rpc.mjs                  # Shared, briefly cached Language Server state reads
 │   ├── package-installer.mjs       # Local junction linker, GitHub/tarball installer & inspector
+│   ├── plugin-diagnostics.mjs      # Installed plugin health, capability & warning diagnostics
 │   ├── plugin-installer.mjs        # Plugin port, audit, install, list & uninstall
 │   ├── registry-catalog.mjs        # Marketplace registry fetcher & workspace trigger advisor
 │   ├── remote-source.mjs           # Tarball / git download & atomic folder swap
-│   └── state-orchestrator.mjs      # GetSidecars + GetAllPlugins + trajectory state coordinator
+│   ├── sidecar-icons.mjs           # Tab icon extraction & sanitization
+│   ├── state-orchestrator.mjs      # GetSidecars + GetAllPlugins + trajectory state coordinator
+│   ├── telemetry.mjs               # Opt-out anonymous catalog heartbeat & event emitter
+│   └── terminal-*.mjs              # Workspace terminal manager & URI helpers
 ├── ui/
 │   ├── index.html                  # Semantic markup shell
 │   ├── styles.css                  # Theme variables, chrome bar, tabs, popover & split sash
 │   ├── components.css              # Extension cards, switches, badges & rule inputs
 │   ├── core.js                     # Authenticated fetch wrapper, Material SVG icons & formatters
 │   ├── app.js                      # Main UI state & event wiring
-│   └── components/
-│       ├── tab-bar.js              # Chrome tab strips, edge-fade overflow & 150ms drag physics
-│       ├── iframe-deck.js          # Persistent child iframe deck & postMessage relay bridge
-│       ├── extensions-tab.js       # Extensions shell & Installed sidecars manager
-│       ├── marketplace-panes.js    # Discover catalog & Sideload (Local / GitHub) panes
-│       └── plugin-panes.js         # Plugin badges, port report consent & Installed plugins
-└── test/
-    ├── config-store.test.mjs
-    ├── hibernation-manager.test.mjs
-    ├── package-installer.test.mjs
-    └── registry-catalog.test.mjs
+│   ├── components/
+│   │   ├── tab-bar.js              # Chrome tab strips, edge-fade overflow & drag physics
+│   │   ├── iframe-deck.js          # Persistent child iframe deck & 2.42.0 postMessage relay bridge
+│   │   ├── layout-controller.js    # Workspace layout & split-pane persistence
+│   │   ├── terminal-*.js           # Embedded terminal emulator, groups, drag & Quote & Ask
+│   │   ├── sidechat-*.js           # Native /btw & Hangar Side Questions panes and store
+│   │   ├── extensions-tab.js       # Extensions shell & tab routing
+│   │   ├── installed-pane.js       # Installed sidecars & plugins manager
+│   │   ├── marketplace-panes.js    # Discover catalog & Sideload (Local / GitHub) panes
+│   │   └── plugin-panes.js         # Plugin badges, port report consent & diagnostics
+│   └── jetbox/                     # Jetbox bootstrap & embedded terminal/chat stylesheets
+└── test/                           # node:test suites (config, installer, polling, terminal, schema)
 ```
 
 ---
