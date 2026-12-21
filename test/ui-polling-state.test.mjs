@@ -273,11 +273,12 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
         if (ev === 'message') msgListeners.push(fn);
       },
     };
-    const ctx = vm.createContext({ window, document, URL });
+    const ctx = vm.createContext({ window, document, URL, setTimeout, clearTimeout });
     for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js']) {
       vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
     }
     window.Hangar.initPostMessageRelayBridge();
+    window.Hangar.initPostMessageRelayBridge(); // idempotency check: must not double-register message listener
     const childWin = {};
     const els = {
       mainViewport: fakeElement(),
@@ -366,11 +367,12 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
         if (ev === 'message') msgListeners.push(fn);
       },
     };
-    const ctx = vm.createContext({ window, document, URL });
+    const ctx = vm.createContext({ window, document, URL, setTimeout, clearTimeout });
     for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js']) {
       vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
     }
     window.Hangar.initPostMessageRelayBridge();
+    window.Hangar.initPostMessageRelayBridge(); // idempotency check: must not double-register message listener
     window.Hangar.reconcileIframeDeck({
       state: {
         layout: { pinnedTopSidecarId: 'cm', topSplitTabIds: ['cm'] },
@@ -766,11 +768,12 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
         if (ev === 'message') msgListeners.push(fn);
       },
     };
-    const ctx = vm.createContext({ window, document, URL });
+    const ctx = vm.createContext({ window, document, URL, setTimeout, clearTimeout });
     for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js']) {
       vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
     }
     window.Hangar.initPostMessageRelayBridge();
+    window.Hangar.initPostMessageRelayBridge(); // idempotency check: must not double-register message listener
     const childWin = {};
     document.createElement = () => ({ ...fakeElement(), contentWindow: childWin, addEventListener() {}, remove() {} });
     const els = {
@@ -1152,11 +1155,12 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
         if (ev === 'message') msgListeners.push(fn);
       },
     };
-    const ctx = vm.createContext({ window, document, URL });
+    const ctx = vm.createContext({ window, document, URL, setTimeout, clearTimeout });
     for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js']) {
       vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
     }
     window.Hangar.initPostMessageRelayBridge();
+    window.Hangar.initPostMessageRelayBridge(); // idempotency check: must not double-register message listener
     const els = {
       mainViewport: fakeElement(),
       splitDividerGroup: fakeElement(),
@@ -1282,11 +1286,12 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
         if (ev === 'message') msgListeners.push(fn);
       },
     };
-    const ctx = vm.createContext({ window, document, URL });
+    const ctx = vm.createContext({ window, document, URL, setTimeout, clearTimeout });
     for (const rel of ['core.js', 'components/tab-bar.js', 'components/iframe-deck.js']) {
       vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
     }
     window.Hangar.initPostMessageRelayBridge();
+    window.Hangar.initPostMessageRelayBridge(); // idempotency check: must not double-register message listener
 
     // Host sends host-keybindings-change before child mounts -> cached & replayed on child load
     const kbEvent = {
@@ -1435,9 +1440,22 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
       { type: 'open-host-route-result', payload: { requestId: 'req-1', handled: false } },
     ]);
 
-    // 2) Invalid paths on visible focused tab reply handled:false immediately without forwarding to hostParent
+    // 2) Invalid paths (incl. ? query) or unfocused document.body on visible tab reply handled:false immediately without forwarding to hostParent
+    document.activeElement = document.body;
     notesFrame.childPosts.length = 0;
-    for (const badPath of ['//evil.com', '/foo#bar', '/foo\\bar', 'settings', '']) {
+    msgListeners.forEach((fn) =>
+      fn({
+        source: notesFrame.contentWindow,
+        origin: 'http://127.0.0.1:51099',
+        data: { type: 'open-host-route', payload: { requestId: 'unfocused-body', path: '/settings' } },
+      }),
+    );
+    assert.equal(parentPosts.length, 0, 'unfocused visible tab (activeElement=document.body) must not hijack host navigation');
+    assert.equal(notesFrame.childPosts[0]?.payload?.handled, false);
+
+    document.activeElement = notesFrame;
+    notesFrame.childPosts.length = 0;
+    for (const badPath of ['//evil.com', '/foo#bar', '/foo\\bar', '/settings?tab=1', 'settings', '']) {
       msgListeners.forEach((fn) =>
         fn({
           source: notesFrame.contentWindow,
@@ -1447,7 +1465,7 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
       );
     }
     assert.equal(parentPosts.length, 0);
-    assert.equal(notesFrame.childPosts.length, 5);
+    assert.equal(notesFrame.childPosts.length, 6);
     assert.ok(notesFrame.childPosts.every((m) => m.payload.handled === false && m.payload.requestId === 'bad-req'));
 
     // 3) Split view with two visible tabs: unfocused tab rejected when document.activeElement points to sibling tab;
@@ -1521,5 +1539,46 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
       { type: 'open-host-route-result', payload: { requestId: maxLenChildReqId, handled: true } },
     ]);
     assert.equal(cmFrame.childPosts.length, 0, 'host route result must never leak to sibling frames');
+
+    // 4) Per-frame pending cap (4): a noisy tab flooding 10 requests cannot evict an in-flight request from another tab
+    parentPosts.length = 0;
+    notesFrame.childPosts.length = 0;
+    cmFrame.childPosts.length = 0;
+    document.activeElement = notesFrame;
+    msgListeners.forEach((fn) =>
+      fn({
+        source: notesFrame.contentWindow,
+        origin: 'http://127.0.0.1:51099',
+        data: { type: 'open-host-route', payload: { requestId: 'notes-keep-alive', path: '/settings' } },
+      }),
+    );
+    const notesKeepHostId = parentPosts[0].payload.requestId;
+
+    document.activeElement = cmFrame;
+    for (let i = 0; i < 10; i++) {
+      msgListeners.forEach((fn) =>
+        fn({
+          source: cmFrame.contentWindow,
+          origin: 'http://127.0.0.1:51100',
+          data: { type: 'open-host-route', payload: { requestId: `flood-${i}`, path: '/plugins' } },
+        }),
+      );
+    }
+    // 4 forwarded from cmFrame + 1 from notesFrame = 5 parent posts; remaining 6 rejected immediately on cmFrame
+    assert.equal(parentPosts.length, 5);
+    assert.equal(cmFrame.childPosts.length, 6);
+    assert.ok(cmFrame.childPosts.every((m) => m.payload.handled === false));
+    assert.equal(notesFrame.childPosts.length, 0, 'sibling flood must not evict notesFrame pending route');
+
+    msgListeners.forEach((fn) =>
+      fn({
+        source: hostParent,
+        origin: 'file://',
+        data: { type: 'open-host-route-result', payload: { requestId: notesKeepHostId, handled: true } },
+      }),
+    );
+    assert.deepEqual(JSON.parse(JSON.stringify(notesFrame.childPosts)), [
+      { type: 'open-host-route-result', payload: { requestId: 'notes-keep-alive', handled: true } },
+    ]);
   });
 });

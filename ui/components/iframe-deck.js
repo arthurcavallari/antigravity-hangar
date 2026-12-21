@@ -117,7 +117,9 @@
   const RELAY_MAX_ROUTE_ID_LEN = 128;
   const RELAY_MAX_ROUTE_PATH_LEN = 8192;
   const RELAY_MAX_PENDING_ROUTES = 64;
+  const RELAY_MAX_PENDING_ROUTES_PER_FRAME = 4;
   const RELAY_ROUTE_TTL_MS = 1000;
+  const initializedRelayWindows = new WeakSet();
 
   let nextHostRouteSeq = 0;
   const hostRoutePending = new Map(); // hostReqId -> { frame, rawReqId, targetOrigin, timer }
@@ -125,7 +127,7 @@
   const normalizeHostRoutePath = (raw) => {
     if (typeof raw !== 'string' || raw.length === 0 || raw.length > RELAY_MAX_ROUTE_PATH_LEN) return '';
     if (raw !== raw.trim() || !raw.startsWith('/') || raw.startsWith('//')) return '';
-    if (/[#\\\x00-\x1f\x7f]/.test(raw)) return '';
+    if (/[?#\\\x00-\x1f\x7f]/.test(raw)) return '';
     return raw;
   };
 
@@ -159,6 +161,14 @@
   const frameCommentMap = new WeakMap(); // frame -> Map<rawChildId, hostId>
   const hostCommentOwner = new Map(); // hostId -> { frame, rawId }
   const HANGAR_NAMESPACED_COMMENT_RE = /^hf\d+:/;
+
+  const purgeCommentsForFrame = (frame) => {
+    if (!frame) return;
+    frameCommentMap.delete(frame);
+    for (const [hostId, owner] of [...hostCommentOwner.entries()]) {
+      if (owner.frame === frame) hostCommentOwner.delete(hostId);
+    }
+  };
 
   const getFramePrefix = (frame) => {
     let prefix = frameCommentPrefix.get(frame);
@@ -313,6 +323,10 @@
   };
 
   ns.initPostMessageRelayBridge = function initPostMessageRelayBridge() {
+    if (typeof window === 'object' && window) {
+      if (initializedRelayWindows.has(window)) return;
+      initializedRelayWindows.add(window);
+    }
     window.addEventListener('message', (event) => {
       const type = event.data?.type;
       if (!type) return;
@@ -372,25 +386,27 @@
         const rawReqId = event.data?.payload?.requestId;
         if (typeof rawReqId !== 'string' || !rawReqId.trim() || rawReqId.length > RELAY_MAX_ROUTE_ID_LEN) return;
         const safePath = normalizeHostRoutePath(event.data?.payload?.path);
-        const isHiddenTab = childFrame?.dataset?.visible === '0';
-        const activeEl = document.activeElement;
-        const hasOtherFocus = Boolean(
-          activeEl &&
-          activeEl !== childFrame &&
-          activeEl !== document.body &&
-          activeEl !== document.documentElement,
+        const isHiddenTab = Boolean(
+          childFrame?.dataset?.visible === '0' ||
+          childFrame?.classList?.contains?.('hidden') ||
+          childFrame?.closest?.('.hidden'),
         );
+        const isFocusedFrame = document.activeElement === childFrame;
         const hasHostParent = Boolean(window.parent && window.parent !== window);
-        if (!safePath || isHiddenTab || hasOtherFocus || !hasHostParent) {
+        if (!safePath || isHiddenTab || !isFocusedFrame || !hasHostParent) {
           replyHostRouteToChild(childFrame, event.origin, rawReqId, false);
           return;
         }
-        if (hostRoutePending.size >= RELAY_MAX_PENDING_ROUTES) {
-          const oldestKey = hostRoutePending.keys().next().value;
-          const oldest = hostRoutePending.get(oldestKey);
-          hostRoutePending.delete(oldestKey);
-          if (oldest?.timer !== null && typeof clearTimeout === 'function') clearTimeout(oldest.timer);
-          if (oldest) replyHostRouteToChild(oldest.frame, oldest.targetOrigin, oldest.rawReqId, false);
+        let framePendingCount = 0;
+        for (const entry of hostRoutePending.values()) {
+          if (entry.frame === childFrame) framePendingCount++;
+        }
+        if (
+          framePendingCount >= RELAY_MAX_PENDING_ROUTES_PER_FRAME ||
+          hostRoutePending.size >= RELAY_MAX_PENDING_ROUTES
+        ) {
+          replyHostRouteToChild(childFrame, event.origin, rawReqId, false);
+          return;
         }
         const hostReqId = `${getFramePrefix(childFrame)}r${++nextHostRouteSeq}`;
         const timer = typeof setTimeout === 'function'
@@ -588,6 +604,7 @@
     for (const [id, frame] of [...deckFrames.entries()]) {
       if (!presentSidecarIds.has(id)) {
         purgePendingRoutesForFrame(frame);
+        purgeCommentsForFrame(frame);
         frame?.remove();
         deckFrames.delete(id);
         childDynamicTitles.delete(id);
@@ -600,6 +617,7 @@
       if (!openSidecarIds.has(sc.sidecarId) || !sc.isRunning || !sc.iframeUrl) {
         const prevFrame = deckFrames.get(sc.sidecarId);
         purgePendingRoutesForFrame(prevFrame);
+        purgeCommentsForFrame(prevFrame);
         prevFrame?.remove();
         deckFrames.delete(sc.sidecarId);
         childDynamicTitles.delete(sc.sidecarId);
@@ -630,6 +648,7 @@
         if (ns.SIDECAR_IFRAME_ALLOW) frame.setAttribute?.('allow', ns.SIDECAR_IFRAME_ALLOW);
         Object.assign(frame.dataset, { sidecarId: sc.sidecarId, baseKey, loadedUrl: cleanIframeUrl, restartSig });
         frame.addEventListener('load', () => {
+          purgePendingRoutesForFrame(frame);
           if (latestThemeEvent) frame.contentWindow?.postMessage(latestThemeEvent, '*');
           if (latestWorkspaceEvent) frame.contentWindow?.postMessage(latestWorkspaceEvent, '*');
           if (latestKeybindingsEvent) frame.contentWindow?.postMessage(latestKeybindingsEvent, '*');
@@ -647,6 +666,8 @@
           frame.dataset.restartSig = restartSig;
         }
         if (frame.dataset.baseKey !== baseKey || didRestartOnSamePort) {
+          purgePendingRoutesForFrame(frame);
+          purgeCommentsForFrame(frame);
           childDynamicTitles.delete(sc.sidecarId);
           syncSidecarTabDomTitle(sc.sidecarId, '');
           Object.assign(frame.dataset, { baseKey, loadedUrl: cleanIframeUrl, restartSig });
