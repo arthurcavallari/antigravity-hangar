@@ -136,12 +136,18 @@
     if (!tok || /[?&]token=/i.test(s)) return s;
     return `${s}&token=${encodeURIComponent(tok)}`;
   };
-  ns.isSidecarOpenInLayout = function isSidecarOpenInLayout(sc, layout = {}) {
+  ns.isSidecarOpenInLayout = function isSidecarOpenInLayout(sc, layout = {}, sidecars = null) {
     if (!sc || sc.isVirtual) return true;
     const id = sc.sidecarId;
-    if (Array.isArray(layout?.pinnedTabIds) && layout.pinnedTabIds.includes(id)) return true;
-    if (Array.isArray(layout?.closedTabIds) && layout.closedTabIds.includes(id)) return false;
-    if (Array.isArray(layout?.openTabIds) && layout.openTabIds.includes(id)) return true;
+    const norm = (rawId) => (
+      ns.normalizeContextMonitorTabId
+        ? ns.normalizeContextMonitorTabId(rawId, sidecars || [sc])
+        : rawId
+    );
+    const hasId = (arr) => Array.isArray(arr) && arr.some((x) => norm(x) === id);
+    if (hasId(layout?.pinnedTabIds)) return true;
+    if (hasId(layout?.closedTabIds)) return false;
+    if (hasId(layout?.openTabIds)) return true;
     return Boolean(sc.matchesWorkspace);
   };
   const trustedHtml = new Set();
