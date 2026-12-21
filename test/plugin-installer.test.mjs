@@ -996,11 +996,11 @@ describe('Hangar plugin installer', () => {
     }
   });
 
-  it('SH-17: pins agy-plugin-porter ^0.6.0 and preserves 2.31.0 SKILL.md frontmatter + nested metadata', async () => {
+  it('SH-17: pins agy-plugin-porter ^0.7.0 and preserves 2.31.0 SKILL.md frontmatter + nested metadata', async () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    assert.equal(pkg.dependencies['agy-plugin-porter'], '^0.6.0');
+    assert.equal(pkg.dependencies['agy-plugin-porter'], '^0.7.0');
     const porterPkg = JSON.parse(readFileSync(new URL('../node_modules/agy-plugin-porter/package.json', import.meta.url), 'utf8'));
-    assert.match(porterPkg.version, /^0\.6\./);
+    assert.match(porterPkg.version, /^0\.7\./);
     assert.equal(existsSync(new URL('../node_modules/agy-plugin-porter/lib/mod-compiler.mjs', import.meta.url)), true);
 
     const box = sandbox();
@@ -1401,7 +1401,16 @@ describe('Hangar plugin installer', () => {
               has_web_ui: true,
               watch_files: ['server.mjs'],
               ui_config: {
-                views: [{ entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE', path: '/', title: 'Pane', show_in_toolbar: true, hide_floating_composer: true }],
+                views: [
+                  {
+                    entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE',
+                    path: '/',
+                    title: 'Pane',
+                    show_in_toolbar: true,
+                    hide_floating_composer: true,
+                    tab_key_params: ['doc_id'],
+                  },
+                ],
               },
             }),
           });

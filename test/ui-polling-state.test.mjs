@@ -1387,5 +1387,139 @@ describe('Hangar UI polling load and iframe deck visibility', () => {
       { type: 'open-external', payload: { url: 'https://example.com/guide?a=1' } },
       { type: 'connect-plugin', payload: { pluginIds: ['alpha-1', 'beta_2', 'gamma', 'delta'] } },
     ]);
+
+    // 2.42.0: bidirectional open-host-route <-> open-host-route-result relay with per-frame requestId namespacing,
+    // 128-char cap protection, cross-tab isolation, and immediate handled:false rejection for hidden/unfocused tabs & bad paths
+    window.Hangar.reconcileIframeDeck({
+      state: {
+        layout: {
+          pinnedTopSidecarId: 'antigravity-notes',
+          topSplitTabIds: ['antigravity-notes', 'context-monitor'],
+        },
+        sidecars: [
+          {
+            sidecarId: 'antigravity-notes',
+            displayName: 'Notes',
+            matchesWorkspace: true,
+            isRunning: true,
+            iframeUrl: 'http://127.0.0.1:51099/',
+          },
+          {
+            sidecarId: 'context-monitor',
+            displayName: 'Context Monitor',
+            matchesWorkspace: true,
+            isRunning: true,
+            iframeUrl: 'http://127.0.0.1:51100/',
+          },
+        ],
+      },
+      els,
+    });
+    assert.equal(createdFrames.length, 2);
+    const cmFrame = createdFrames[1];
+    assert.equal(notesFrame.dataset.visible, '1');
+    assert.equal(cmFrame.dataset.visible, '0');
+
+    // 1) Hidden background tab (cmFrame) gets immediate handled:false without forwarding to hostParent
+    parentPosts.length = 0;
+    cmFrame.childPosts.length = 0;
+    msgListeners.forEach((fn) =>
+      fn({
+        source: cmFrame.contentWindow,
+        origin: 'http://127.0.0.1:51100',
+        data: { type: 'open-host-route', payload: { requestId: 'req-1', path: '/settings' } },
+      }),
+    );
+    assert.equal(parentPosts.length, 0, 'hidden background tab must not forward open-host-route to host');
+    assert.deepEqual(JSON.parse(JSON.stringify(cmFrame.childPosts)), [
+      { type: 'open-host-route-result', payload: { requestId: 'req-1', handled: false } },
+    ]);
+
+    // 2) Invalid paths on visible focused tab reply handled:false immediately without forwarding to hostParent
+    notesFrame.childPosts.length = 0;
+    for (const badPath of ['//evil.com', '/foo#bar', '/foo\\bar', 'settings', '']) {
+      msgListeners.forEach((fn) =>
+        fn({
+          source: notesFrame.contentWindow,
+          origin: 'http://127.0.0.1:51099',
+          data: { type: 'open-host-route', payload: { requestId: 'bad-req', path: badPath } },
+        }),
+      );
+    }
+    assert.equal(parentPosts.length, 0);
+    assert.equal(notesFrame.childPosts.length, 5);
+    assert.ok(notesFrame.childPosts.every((m) => m.payload.handled === false && m.payload.requestId === 'bad-req'));
+
+    // 3) Split view with two visible tabs: unfocused tab rejected when document.activeElement points to sibling tab;
+    //    focused tab with 128-char child requestId compacts to <= 128-char namespaced host requestId and routes reply only to owner
+    window.Hangar.reconcileIframeDeck({
+      state: {
+        layout: {
+          splitViewEnabled: true,
+          pinnedTopSidecarId: 'antigravity-notes',
+          topSplitTabIds: ['antigravity-notes'],
+          bottomSplitTabIds: ['context-monitor'],
+        },
+        bottomActiveTabId: 'context-monitor',
+        sidecars: [
+          {
+            sidecarId: 'antigravity-notes',
+            displayName: 'Notes',
+            matchesWorkspace: true,
+            isRunning: true,
+            iframeUrl: 'http://127.0.0.1:51099/',
+          },
+          {
+            sidecarId: 'context-monitor',
+            displayName: 'Context Monitor',
+            matchesWorkspace: true,
+            isRunning: true,
+            iframeUrl: 'http://127.0.0.1:51100/',
+          },
+        ],
+      },
+      els,
+    });
+    assert.equal(cmFrame.dataset.visible, '1');
+    document.activeElement = notesFrame;
+    cmFrame.childPosts.length = 0;
+    msgListeners.forEach((fn) =>
+      fn({
+        source: cmFrame.contentWindow,
+        origin: 'http://127.0.0.1:51100',
+        data: { type: 'open-host-route', payload: { requestId: 'shared-1', path: '/customizations' } },
+      }),
+    );
+    assert.equal(parentPosts.length, 0, 'unfocused split-pane sibling must not hijack host navigation');
+    assert.equal(cmFrame.childPosts[0]?.payload?.handled, false);
+
+    notesFrame.childPosts.length = 0;
+    cmFrame.childPosts.length = 0;
+    const maxLenChildReqId = 'r'.repeat(128);
+    msgListeners.forEach((fn) =>
+      fn({
+        source: notesFrame.contentWindow,
+        origin: 'http://127.0.0.1:51099',
+        data: { type: 'open-host-route', payload: { requestId: maxLenChildReqId, path: '/customizations' } },
+      }),
+    );
+    assert.equal(parentPosts.length, 1);
+    assert.equal(parentPosts[0].type, 'open-host-route');
+    assert.equal(parentPosts[0].payload.path, '/customizations');
+    const hostRouteReqId = parentPosts[0].payload.requestId;
+    assert.match(hostRouteReqId, /^hf\d+:r\d+$/);
+    assert.ok(hostRouteReqId.length <= 128);
+
+    msgListeners.forEach((fn) =>
+      fn({
+        source: hostParent,
+        origin: 'file://',
+        data: { type: 'open-host-route-result', payload: { requestId: hostRouteReqId, handled: true } },
+      }),
+    );
+    assert.deepEqual(JSON.parse(JSON.stringify(notesFrame.childPosts)), [
+      { type: 'open-host-route-result', payload: { requestId: maxLenChildReqId, handled: true } },
+    ]);
+    assert.equal(cmFrame.childPosts.length, 0, 'host route result must never leak to sibling frames');
   });
 });

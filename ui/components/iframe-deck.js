@@ -105,6 +105,7 @@
     'remove-artifact-comment',
     'open-external',
     'connect-plugin',
+    'open-host-route',
     'sidecar-key-event',
     'request-credential-refresh',
   ]);
@@ -113,6 +114,43 @@
   const RELAY_MAX_URL_LEN = 8192;
   const RELAY_MAX_PLUGINS = 4;
   const RELAY_MAX_COMMENT_ID_LEN = 128;
+  const RELAY_MAX_ROUTE_ID_LEN = 128;
+  const RELAY_MAX_ROUTE_PATH_LEN = 8192;
+  const RELAY_MAX_PENDING_ROUTES = 64;
+  const RELAY_ROUTE_TTL_MS = 1000;
+
+  let nextHostRouteSeq = 0;
+  const hostRoutePending = new Map(); // hostReqId -> { frame, rawReqId, targetOrigin, timer }
+
+  const normalizeHostRoutePath = (raw) => {
+    if (typeof raw !== 'string' || raw.length === 0 || raw.length > RELAY_MAX_ROUTE_PATH_LEN) return '';
+    if (raw !== raw.trim() || !raw.startsWith('/') || raw.startsWith('//')) return '';
+    if (/[#\\\x00-\x1f\x7f]/.test(raw)) return '';
+    return raw;
+  };
+
+  const replyHostRouteToChild = (frame, targetOrigin, requestId, handled) => {
+    const destOrigin =
+      typeof targetOrigin === 'string' && targetOrigin && targetOrigin !== 'null' ? targetOrigin : '*';
+    try {
+      frame?.contentWindow?.postMessage(
+        { type: 'open-host-route-result', payload: { requestId, handled: Boolean(handled) } },
+        destOrigin,
+      );
+    } catch {
+      /* frame detached */
+    }
+  };
+
+  const purgePendingRoutesForFrame = (frame) => {
+    if (!frame) return;
+    for (const [hostReqId, entry] of [...hostRoutePending.entries()]) {
+      if (entry.frame === frame) {
+        hostRoutePending.delete(hostReqId);
+        if (entry.timer !== null && typeof clearTimeout === 'function') clearTimeout(entry.timer);
+      }
+    }
+  };
 
   // M-8: Isolate artifact comment IDs per child frame so multiplexed child sidecars cannot collide or spoof each other.
   let nextFrameCommentPrefixSeq = 1;
@@ -322,6 +360,49 @@
         } else if (typeof hostId !== 'string' || !HANGAR_NAMESPACED_COMMENT_RE.test(hostId)) {
           broadcastToChildFrames(event.data);
         }
+      } else if (type === 'open-host-route-result') {
+        const hostReqId = event.data?.payload?.requestId;
+        if (typeof hostReqId === 'string' && hostRoutePending.has(hostReqId)) {
+          const owner = hostRoutePending.get(hostReqId);
+          hostRoutePending.delete(hostReqId);
+          if (owner.timer !== null && typeof clearTimeout === 'function') clearTimeout(owner.timer);
+          replyHostRouteToChild(owner.frame, owner.targetOrigin, owner.rawReqId, event.data?.payload?.handled === true);
+        }
+      } else if (type === 'open-host-route') {
+        const rawReqId = event.data?.payload?.requestId;
+        if (typeof rawReqId !== 'string' || !rawReqId.trim() || rawReqId.length > RELAY_MAX_ROUTE_ID_LEN) return;
+        const safePath = normalizeHostRoutePath(event.data?.payload?.path);
+        const isHiddenTab = childFrame?.dataset?.visible === '0';
+        const activeEl = document.activeElement;
+        const hasOtherFocus = Boolean(
+          activeEl &&
+          activeEl !== childFrame &&
+          activeEl !== document.body &&
+          activeEl !== document.documentElement,
+        );
+        const hasHostParent = Boolean(window.parent && window.parent !== window);
+        if (!safePath || isHiddenTab || hasOtherFocus || !hasHostParent) {
+          replyHostRouteToChild(childFrame, event.origin, rawReqId, false);
+          return;
+        }
+        if (hostRoutePending.size >= RELAY_MAX_PENDING_ROUTES) {
+          const oldestKey = hostRoutePending.keys().next().value;
+          const oldest = hostRoutePending.get(oldestKey);
+          hostRoutePending.delete(oldestKey);
+          if (oldest?.timer !== null && typeof clearTimeout === 'function') clearTimeout(oldest.timer);
+          if (oldest) replyHostRouteToChild(oldest.frame, oldest.targetOrigin, oldest.rawReqId, false);
+        }
+        const hostReqId = `${getFramePrefix(childFrame)}r${++nextHostRouteSeq}`;
+        const timer = typeof setTimeout === 'function'
+          ? setTimeout(() => { hostRoutePending.delete(hostReqId); }, RELAY_ROUTE_TTL_MS)
+          : null;
+        hostRoutePending.set(hostReqId, {
+          frame: childFrame,
+          rawReqId,
+          targetOrigin: event.origin,
+          timer,
+        });
+        window.parent.postMessage({ type: 'open-host-route', payload: { requestId: hostReqId, path: safePath } }, '*');
       } else if (isChildHostRelay && window.parent && window.parent !== window) {
         const safeMsg = sanitizeChildHostRelayMessage(type, event.data, childFrame);
         if (safeMsg) window.parent.postMessage(safeMsg, '*');
@@ -506,6 +587,7 @@
     const presentSidecarIds = new Set((state.sidecars || []).map((s) => s.sidecarId));
     for (const [id, frame] of [...deckFrames.entries()]) {
       if (!presentSidecarIds.has(id)) {
+        purgePendingRoutesForFrame(frame);
         frame?.remove();
         deckFrames.delete(id);
         childDynamicTitles.delete(id);
@@ -516,7 +598,9 @@
     }
     for (const sc of state.sidecars || []) {
       if (!openSidecarIds.has(sc.sidecarId) || !sc.isRunning || !sc.iframeUrl) {
-        deckFrames.get(sc.sidecarId)?.remove();
+        const prevFrame = deckFrames.get(sc.sidecarId);
+        purgePendingRoutesForFrame(prevFrame);
+        prevFrame?.remove();
         deckFrames.delete(sc.sidecarId);
         childDynamicTitles.delete(sc.sidecarId);
         continue;
