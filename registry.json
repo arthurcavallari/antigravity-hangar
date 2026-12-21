@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-20T00:00:00Z",
+  "generatedAt": "2026-12-21T00:00:00Z",
   "hangar": {
     "id": "hangar",
     "name": "Antigravity Hangar",
@@ -92,7 +92,7 @@
         "verified": true
       },
       "funding": "https://github.com/sponsors/arthurcavallari",
-      "latestVersion": "0.6.0",
+      "latestVersion": "0.7.0",
       "pricing": "free",
       "categories": [
         "productivity"
@@ -101,8 +101,8 @@
       "license": "MIT",
       "homepage": "https://github.com/arthurcavallari/agy-plugin-porter",
       "release": {
-        "tarballUrl": "https://github.com/arthurcavallari/agy-plugin-porter/releases/download/v0.6.0/agy-plugin-porter-plugin-0.6.0.tgz",
-        "sha256": "d989364c2504314bc58fd4511a9acd4e81d1ab4ff62603ebfaaad4bab07f1991"
+        "tarballUrl": "https://github.com/arthurcavallari/agy-plugin-porter/releases/download/v0.7.0/agy-plugin-porter-plugin-0.7.0.tgz",
+        "sha256": "393bc5c30799e8dfa89425cd75c3c90193541c0fd0eff8dc40bd019fe6a6e883"
       }
     },
     {
